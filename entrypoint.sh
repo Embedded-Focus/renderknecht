@@ -4,5 +4,5 @@ if [ "${1:-}" = "render" ]; then
     shift
     exec renderknecht "$@"
 else
-    exec flask --app web run --host=0.0.0.0
+    exec flask --app renderknecht.web run --host=0.0.0.0
 fi

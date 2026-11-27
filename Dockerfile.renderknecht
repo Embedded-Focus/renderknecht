@@ -362,4 +362,9 @@ RUN printf -- '---\ntheme: system\n---\n\n# One\n\nA paragraph with a [link](htt
 
 COPY entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod +x /usr/local/bin/entrypoint
+
+# Serve mode loads the Flask app that entrypoint.sh names. flask routes loads
+# the same app without starting the server, so a wrong app name stops the
+# build. Keep the --app value equal to the one in entrypoint.sh.
+RUN flask --app renderknecht.web routes | grep -q '/pdf/<pad_id>'
 ENTRYPOINT ["/usr/local/bin/entrypoint"]
