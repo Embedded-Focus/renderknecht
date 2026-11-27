@@ -58,6 +58,50 @@ def augment_authors(yaml_metadata: dict, authors: dict) -> dict:
     return yaml_metadata
 
 
+def load_authors() -> dict:
+    """Return the author expansion map.
+
+    Priority: AUTHORS_YAML > RESOURCES_DIR > XDG config > bundled default.
+
+    :returns: Map from the short name in the front matter to the full name.
+        Empty when the authors file is empty.
+    """
+    authors_path = _resolve_resource("AUTHORS_YAML", "authors.yaml")
+    if authors_path:
+        with authors_path.open(mode="r") as fh:
+            return yaml.load(fh, Loader=SafeLoader) or {}
+    return yaml.safe_load((_RESOURCES / "authors.yaml").read_text()) or {}
+
+
+def resolve_today(metadata: dict) -> dict:
+    """Replace the `date: today` sentinel with today's ISO date, in place.
+
+    :param metadata: Document metadata. Changed in place.
+    :returns: The same dict, for chaining.
+    """
+    if isinstance(metadata.get("date"), str) and metadata["date"].lower() == "today":
+        metadata["date"] = datetime.date.today().isoformat()
+    return metadata
+
+
+def diagram_image(caption: str, target: str, attributes: str) -> str:
+    """Return the Markdown image that replaces a diagram block.
+
+    An attribute block that already starts with `{` goes through unchanged.
+    Pandoc reads one level of braces. Two levels give it text instead of an
+    attribute, so the braces stay on the page and pandoc-crossref finds no
+    label.
+
+    :param caption: Image caption, may be empty.
+    :param target: File path or data URL of the rendered diagram.
+    :param attributes: The text after the `|` in ``[caption|attributes]``.
+    :returns: The Markdown image reference, with a leading newline.
+    """
+    attributes = attributes.strip()
+    formatting = attributes if attributes.startswith("{") else f"{{ {attributes} }}" if attributes else ""
+    return f"\n![{caption}]({target}){formatting}"
+
+
 _UPLOADS_DIR = Path("/hedgedoc/public/uploads")
 
 _CREATOR = (
@@ -777,17 +821,11 @@ def embed_diagrams(markdown: str, tmp_files: TemporaryFiles) -> str:
         tool = TOOLS[match.group(1)]
         block_content = match.group(6)
         caption = match.group(3) if match.group(3) else ""
-        # An attribute block that already starts with `{` goes through unchanged.
-        # Pandoc reads one level of braces. Two levels give it text instead of an
-        # attribute, so the braces stay in the PDF and pandoc-crossref finds no label.
-        attributes = (match.group(5) or "").strip()
-        formatting = attributes if attributes.startswith("{") else f"{{ {attributes} }}" if attributes else ""
         with tempfile.NamedTemporaryFile(delete=False, suffix=tool.suffix) as tmp_file:
             tmp_files.append(tmp_file)  # type: ignore
             rendered = tool.render(block_content)
             tmp_file.write(rendered if isinstance(rendered, bytes) else rendered.encode())
-            return f"""
-![{caption}]({tmp_file.name}){formatting}"""
+            return diagram_image(caption, tmp_file.name, match.group(5) or "")
 
     return diagram_fence_pattern().sub(replace, markdown)
 
@@ -812,12 +850,7 @@ def augment_yaml_preamble(hedgedoc_markdown: str) -> tuple[str, util_yaml.YAMLMe
         if preamble_data is not None:
             augmented_metadata = preamble_data
 
-        authors_path = _resolve_resource("AUTHORS_YAML", "authors.yaml")
-        if authors_path:
-            with authors_path.open(mode="r") as fh:
-                authors = yaml.load(fh, Loader=SafeLoader) or {}
-        else:
-            authors = yaml.safe_load((_RESOURCES / "authors.yaml").read_text()) or {}
+        authors = load_authors()
 
         yaml_metadata: util_yaml.YAMLMetadata = yaml.load(
             f"---\n{match.group(1)}",
@@ -855,8 +888,7 @@ def augment_yaml_preamble(hedgedoc_markdown: str) -> tuple[str, util_yaml.YAMLMe
                 if resolved:
                     augmented_metadata["titlepage-logo"] = str(resolved)
 
-        if isinstance(augmented_metadata.get("date"), str) and augmented_metadata["date"].lower() == "today":
-            augmented_metadata["date"] = datetime.date.today().isoformat()
+        resolve_today(augmented_metadata)
 
         # The fonts belong to the driver, not to one preamble file. A config that
         # overrides fontfamily or header-includes must not lose Source Code Pro,

@@ -9,7 +9,6 @@ survives the end of the process that produced it and renders offline.
 """
 
 import base64
-import datetime
 import re
 import subprocess
 from io import FileIO
@@ -73,24 +72,11 @@ def resolve_theme(markdown: str) -> str:
     return theme
 
 
-def _load_authors() -> dict:
-    """Return the author expansion map, resolved like the PDF path resolves it.
-
-    :returns: Map from the name an author writes in the front matter to the
-        expanded name. Empty when no authors file exists.
-    """
-    if authors_path := pandoc._resolve_resource("AUTHORS_YAML", "authors.yaml"):
-        with authors_path.open(mode="r") as fh:
-            return yaml.load(fh, Loader=SafeLoader) or {}
-    return yaml.safe_load((pandoc._RESOURCES / "authors.yaml").read_text()) or {}
-
-
 def _prepare_metadata(document_yaml: str) -> dict:
     """Build the pandoc metadata for the HTML export from the document's front matter.
 
-    Expands authors, replaces the `date: today` sentinel, drops the
-    LaTeX-only keys, and defaults to linked citations like the bundled PDF
-    preamble does. A document that sets `link-citations: false` keeps its
+    Expands authors, replaces the `date: today` sentinel, and drops the
+    LaTeX-only keys. A document that sets `link-citations: false` keeps its
     choice.
 
     :param document_yaml: The raw YAML between the front-matter fences.
@@ -102,9 +88,8 @@ def _prepare_metadata(document_yaml: str) -> dict:
         for key, value in metadata.items()
         if key not in LATEX_ONLY_METADATA_KEYS and not key.startswith("titlepage")
     }
-    metadata = pandoc.augment_authors(metadata, _load_authors()) or {}
-    if isinstance(metadata.get("date"), str) and metadata["date"].lower() == "today":
-        metadata["date"] = datetime.date.today().isoformat()
+    metadata = pandoc.augment_authors(metadata, pandoc.load_authors()) or {}
+    pandoc.resolve_today(metadata)
     metadata.setdefault("link-citations", True)
     return metadata
 
@@ -160,8 +145,6 @@ def embed_diagrams_html(markdown: str, theme: str) -> tuple[str, dict[str, str]]
         tool = pandoc.TOOLS[match.group(1)]
         block_content = match.group(6)
         caption = match.group(3) if match.group(3) else ""
-        attributes = (match.group(5) or "").strip()
-        formatting = attributes if attributes.startswith("{") else f"{{ {attributes} }}" if attributes else ""
         if match.group(1) == "mermaid":
             svgs = [
                 pandoc.render_mermaid_svg(block_content, mermaid_theme) for mermaid_theme in mermaid_themes
@@ -171,8 +154,7 @@ def embed_diagrams_html(markdown: str, theme: str) -> tuple[str, dict[str, str]]
                 dark_variants[url] = _data_url(svg)
         else:
             url = _data_url(str(tool.render(block_content)))
-        return f"""
-![{caption}]({url}){formatting}"""
+        return pandoc.diagram_image(caption, url, match.group(5) or "")
 
     return pandoc.diagram_fence_pattern().sub(replace, markdown), dark_variants
 

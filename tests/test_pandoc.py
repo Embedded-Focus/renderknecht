@@ -640,6 +640,16 @@ def test_embed_diagrams_handles_every_registered_tool(tool: str) -> None:
     rendered.assert_called_once_with("markup\n")
 
 
+def test_diagram_image_wraps_bare_attribute_in_braces() -> None:
+    """A bare attribute like `#fig:a` reaches pandoc as one attribute block."""
+    assert pandoc.diagram_image("c", "x.svg", "#fig:a") == "\n![c](x.svg){ #fig:a }"
+
+
+def test_diagram_image_passes_braced_attribute_through() -> None:
+    """Attributes that the author already braced go through unchanged."""
+    assert pandoc.diagram_image("c", "x.svg", "{#fig:a}") == "\n![c](x.svg){#fig:a}"
+
+
 def test_embed_diagrams_leaves_unknown_language_alone() -> None:
     """A fence language that TOOLS does not name stays in the document."""
     tmp_files: pandoc.TemporaryFiles = []
