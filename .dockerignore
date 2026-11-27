@@ -1,1 +1,15 @@
+# The build context holds only what Dockerfile.renderknecht copies. Add a
+# line here when you add a COPY. A missing file fails the COPY loudly.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!entrypoint.sh
+!src/
+# Local tool output inside src/ must not reach the image.
+**/__pycache__
+**/*.pyc
 **/.venv
+**/.mypy_cache
+**/.pytest_cache
+**/.ruff_cache
