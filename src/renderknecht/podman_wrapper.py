@@ -4,10 +4,16 @@ import sys
 from pathlib import Path
 
 _HELP = """\
-Usage: renderknecht-wrapper < input.md > output.pdf
+Usage: renderknecht-wrapper [--format {pdf,html}] < input.md > output
 
-Render a Markdown document to PDF inside the renderknecht container image.
-Reads from stdin, writes the PDF to stdout.
+Render a Markdown document inside the renderknecht container image.
+Reads from stdin, writes the rendered document to stdout. The default
+format is PDF. `--format html` produces a standalone HTML page instead;
+write it next to the input file, so relative image references resolve.
+
+All options after the image name pass through to the renderer, e.g.:
+
+  renderknecht-wrapper --format html < report.md > report.html
 
 The current working directory is always mounted read-only into the container,
 so relative image references in the Markdown (e.g. ![](image.png)) resolve

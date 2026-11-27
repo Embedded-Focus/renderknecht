@@ -2,6 +2,7 @@ import base64
 import copy
 import datetime
 import importlib.resources
+import json
 import logging
 import os
 import re
@@ -637,6 +638,40 @@ def render_plantuml(markup: str) -> str:
 MERMAID_PUPPETEER_CONFIG = "/etc/renderknecht/puppeteer.json"
 
 
+def _run_mmdc(markup: str, suffix: str, theme_config: dict | None) -> bytes:
+    """Render one Mermaid diagram with the mmdc command and return the output bytes.
+
+    :param markup: Mermaid source code.
+    :param suffix: File extension of the output file, e.g. ``.pdf`` or ``.svg``.
+    :param theme_config: Mermaid initialize config passed to mmdc as ``-c``, or
+        None to let mmdc use its own defaults.
+    :returns: The rendered diagram as bytes.
+    :raises subprocess.CalledProcessError: if mmdc rejects the input, for example
+        on invalid Mermaid syntax.
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        source = Path(tmp_dir) / "diagram.mmd"
+        target = Path(tmp_dir) / f"diagram{suffix}"
+        source.write_text(markup, encoding="utf-8")
+
+        command = ["mmdc", "-i", str(source), "-o", str(target), "--quiet"]
+        if theme_config is not None:
+            config = Path(tmp_dir) / "config.json"
+            config.write_text(json.dumps(theme_config), encoding="utf-8")
+            command += ["-c", str(config)]
+        if puppeteer_config := _puppeteer_config():
+            command += ["-p", str(puppeteer_config)]
+        command += shlex.split(os.environ.get("MERMAID_ARGS", ""))
+
+        process = subprocess.run(command, capture_output=True)  # noqa: S603
+        if process.returncode != 0:
+            logging.error(
+                "mmdc failed to render Mermaid: %s", process.stderr.decode(errors="replace").strip()
+            )
+            raise subprocess.CalledProcessError(process.returncode, command, process.stdout, process.stderr)
+        return target.read_bytes()
+
+
 def render_mermaid(markup: str) -> bytes:
     """Render a Mermaid block to a PDF with the mmdc command.
 
@@ -657,23 +692,26 @@ def render_mermaid(markup: str) -> bytes:
     :raises subprocess.CalledProcessError: if mmdc rejects the input, for example
         on invalid Mermaid syntax.
     """
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        source = Path(tmp_dir) / "diagram.mmd"
-        target = Path(tmp_dir) / "diagram.pdf"
-        source.write_text(markup, encoding="utf-8")
+    return _run_mmdc(markup, ".pdf", None)
 
-        command = ["mmdc", "-i", str(source), "-o", str(target), "--quiet"]
-        if puppeteer_config := _puppeteer_config():
-            command += ["-p", str(puppeteer_config)]
-        command += shlex.split(os.environ.get("MERMAID_ARGS", ""))
 
-        process = subprocess.run(command, capture_output=True)  # noqa: S603
-        if process.returncode != 0:
-            logging.error(
-                "mmdc failed to render Mermaid: %s", process.stderr.decode(errors="replace").strip()
-            )
-            raise subprocess.CalledProcessError(process.returncode, command, process.stdout, process.stderr)
-        return target.read_bytes()
+def render_mermaid_svg(markup: str, theme: str = "default") -> str:
+    """Render a Mermaid block to an SVG with the named Mermaid theme.
+
+    The HTML export serves the diagram straight to the browser, so the SVG does
+    not pass through librsvg and keeps its text. The theme is the Mermaid
+    initialize theme name, e.g. ``default`` for the light palette and ``dark``
+    for the dark one. The colors are baked into the SVG, so a diagram only
+    matches the page when both use the same palette.
+
+    :param markup: Mermaid source code.
+    :param theme: Mermaid initialize theme name.
+    :returns: The diagram as an SVG document.
+    :raises FileNotFoundError: if ``mmdc`` is not on PATH.
+    :raises subprocess.CalledProcessError: if mmdc rejects the input, for example
+        on invalid Mermaid syntax.
+    """
+    return _run_mmdc(markup, ".svg", {"theme": theme}).decode("utf-8")
 
 
 def _puppeteer_config() -> Path | None:
@@ -711,6 +749,17 @@ TOOLS: dict[str, Tool] = {
 TemporaryFiles = list[FileIO]
 
 
+def diagram_fence_pattern() -> re.Pattern[str]:
+    """Return the regex that matches diagram code blocks for every tool in :data:`TOOLS`.
+
+    The capture groups are shared by every caller: 1 names the tool, 3 carries
+    the caption, 5 carries the formatting attributes, and 6 carries the block
+    content.
+    """
+    fence = "|".join(sorted(TOOLS))
+    return re.compile(rf"```\s*({fence})(\s+\[(.*?)(\|(.*?))?\])?\n(.*?)```", flags=re.DOTALL)
+
+
 def embed_diagrams(markdown: str, tmp_files: TemporaryFiles) -> str:
     """Replace diagram code blocks with references to the rendered diagrams.
 
@@ -723,7 +772,6 @@ def embed_diagrams(markdown: str, tmp_files: TemporaryFiles) -> str:
     :param tmp_files: List that collects the temporary files for later cleanup.
     :returns: Markdown with diagram blocks replaced by image references.
     """
-    fence = "|".join(sorted(TOOLS))
 
     def replace(match: re.Match) -> str:
         tool = TOOLS[match.group(1)]
@@ -741,12 +789,7 @@ def embed_diagrams(markdown: str, tmp_files: TemporaryFiles) -> str:
             return f"""
 ![{caption}]({tmp_file.name}){formatting}"""
 
-    return re.sub(
-        rf"```\s*({fence})(\s+\[(.*?)(\|(.*?))?\])?\n(.*?)```",
-        replace,
-        markdown,
-        flags=re.DOTALL,
-    )
+    return diagram_fence_pattern().sub(replace, markdown)
 
 
 def augment_yaml_preamble(hedgedoc_markdown: str) -> tuple[str, util_yaml.YAMLMetadata]:

@@ -53,6 +53,13 @@ uv tool install -e .
 renderknecht-wrapper < input.md > output.pdf
 ```
 
+The default output format is PDF. Pass `--format html` for a standalone HTML
+page instead:
+
+```sh
+renderknecht-wrapper --format html < report.md > report.html
+```
+
 The wrapper always mounts the **current working directory** read-only into the
 container (`/work`), so relative image references in the Markdown resolve
 correctly as long as the images live alongside the input file:
@@ -60,7 +67,38 @@ correctly as long as the images live alongside the input file:
 ```sh
 cd /my/project
 renderknecht-wrapper < report.md > report.pdf   # images in /my/project/ work
+renderknecht-wrapper --format html < report.md > report.html
 ```
+
+Write the exported HTML file next to the source document. Relative image
+references resolve through the browser against the HTML file's location, so
+moving the HTML file breaks them unless the referenced assets keep the same
+relative layout. The generated page needs no network access: styles and
+diagrams are embedded in the file.
+
+## HTML export
+
+The HTML export turns a Markdown document into a standalone HTML5 page styled
+with the vendored [github-markdown-css](https://github.com/sindresorhus/github-markdown-css).
+The reading column is centered and capped at 980 pixels; wide tables and long
+code blocks scroll. The page renders offline, without CDN, fonts or JavaScript.
+
+A document picks its color theme with the `theme` front-matter key:
+
+```yaml
+---
+theme: system   # light, dark or system (default)
+---
+```
+
+- `system` follows the browser's light/dark preference. Mermaid diagrams are
+  rendered once per palette and the browser picks between them.
+- `light` and `dark` pin the page to one palette.
+
+GraphViz and PlantUML diagrams keep their own baked-in colors and read best on
+a light page. The HTML export renders Mermaid diagrams as SVG; the PDF export
+keeps its PDF output. LaTeX-specific front matter (header includes, fonts,
+title pages) does not apply to HTML and is ignored.
 
 ## Per-user resources
 
@@ -247,6 +285,7 @@ does not match.
 | Node.js | 26.12.1 | `NODE_VERSION`, `NODE_SHA256` |
 | mermaid-cli | 12.0.0 | `MERMAID_CLI_VERSION` |
 | mermaid | 12.2.0 | `MERMAID_VERSION` |
+| github-markdown-css | 5.9.0 | vendored under `src/renderknecht/resources/`, see `github-markdown-css-VENDORED.md` |
 
 To change one part, edit only its version and checksum, then build and check a few
 PDFs. To take in security updates for the apt packages, change `SNAPSHOT_DATE` and

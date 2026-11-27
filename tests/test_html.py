@@ -1,0 +1,372 @@
+import json
+import os
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from renderknecht.cli import main as cli_main
+from renderknecht.renderers import html, pandoc
+from renderknecht.util import pandoc_wrapper
+
+
+@pytest.fixture()
+def provide_env() -> Iterator[None]:
+    orig_env = os.environ.copy()
+    yield
+    os.environ.clear()
+    os.environ.update(orig_env)
+
+
+pytestmark = pytest.mark.usefixtures("provide_env")
+
+
+DOCUMENT = """---
+title: Test document
+lang: de-AT
+header-includes:
+- |
+  ```{=latex}
+  \\usepackage{pdflscape}
+  ```
+fontfamily: sourcesanspro
+titlepage: true
+titlepage-logo: logo.pdf
+---
+
+# Hello, World!
+"""
+
+
+def test_resolve_theme_defaults_to_system() -> None:
+    assert html.resolve_theme("# Hello\n") == "system"
+    assert html.resolve_theme("---\ntitle: x\n---\n# Hello\n") == "system"
+
+
+@pytest.mark.parametrize("theme", ["light", "dark", "system"])
+def test_resolve_theme_reads_front_matter_key(theme: str) -> None:
+    assert html.resolve_theme(f"---\ntheme: {theme}\n---\n# Hello\n") == theme
+
+
+def test_resolve_theme_rejects_unknown_theme() -> None:
+    with pytest.raises(ValueError, match="banana"):
+        html.resolve_theme("---\ntheme: banana\n---\n# Hello\n")
+
+
+def test_prepare_markdown_html_drops_latex_metadata() -> None:
+    """LaTeX-only front matter must not reach the HTML reader as metadata."""
+    markdown, metadata = html.prepare_markdown_html(DOCUMENT)
+
+    assert "usepackage" not in markdown
+    assert "titlepage" not in markdown
+    assert "fontfamily" not in markdown
+    assert metadata["title"] == "Test document"
+    assert metadata["lang"] == "de-AT"
+    assert "header-includes" not in metadata
+    assert "pandoc-latex-environment" not in metadata
+
+
+def test_prepare_markdown_html_keeps_document_intact_without_front_matter() -> None:
+    markdown = "# Hello, World!\n"
+    enriched, metadata = html.prepare_markdown_html(markdown)
+    assert enriched == markdown
+    assert metadata == {}
+
+
+def test_prepare_markdown_html_expands_authors_and_today_date() -> None:
+    markdown, metadata = html.prepare_markdown_html(
+        "---\nauthor:\n  - First Name\ndate: today\n---\n\ntext\n"
+    )
+    assert "First Name" in markdown
+    assert metadata["author"] == ["First Name"]
+    assert metadata["date"] != "today"
+
+
+def test_prepare_markdown_html_defaults_to_linked_citations() -> None:
+    """The HTML export mirrors the bundled PDF preamble's linked citations."""
+    _, metadata = html.prepare_markdown_html("---\ntitle: x\n---\n\nSee [@source].\n")
+    assert metadata["link-citations"] is True
+
+    _, metadata = html.prepare_markdown_html("---\nlink-citations: false\n---\n\nSee [@source].\n")
+    assert metadata["link-citations"] is False
+
+
+def test_html_arguments_use_the_html5_writer_and_bundled_template() -> None:
+    args = pandoc_wrapper.determine_pandoc_html_arguments({})
+
+    assert "-t" in args and args[args.index("-t") + 1] == "html5"
+    template = Path(args[args.index("--template") + 1])
+    assert template.is_file()
+    assert template.name == "html-template.html"
+    # The LaTeX-only pieces of the PDF path stay out.
+    joined = " ".join(args)
+    assert "eisvogel" not in joined
+    assert "ascii-code" not in joined
+    assert "pandoc-latex-environment" not in joined
+    assert "--pdf-engine" not in joined
+
+
+def test_html_arguments_enable_task_lists_on_the_pdf_dialect() -> None:
+    args = pandoc_wrapper.determine_pandoc_html_arguments({})
+
+    reader = args[args.index("-f") + 1]
+    assert reader.startswith("markdown+")
+    assert "+task_lists" in reader
+    assert "+grid_tables" in reader
+    assert "+tex_math_dollars" in reader
+
+
+def test_html_arguments_inline_the_theme_stylesheet() -> None:
+    """The stylesheet rides in a template variable, not as a file reference."""
+    args = pandoc_wrapper.determine_pandoc_html_arguments({}, "system")
+    stylesheet = next(arg for arg in args if arg.startswith("stylesheet:"))
+    assert ".markdown-body" in stylesheet
+    assert "@media (prefers-color-scheme: dark)" in stylesheet
+
+    args = pandoc_wrapper.determine_pandoc_html_arguments({}, "light")
+    stylesheet = next(arg for arg in args if arg.startswith("stylesheet:"))
+    assert "@media (prefers-color-scheme)" not in stylesheet
+
+
+def test_html_arguments_declare_the_root_color_scheme() -> None:
+    args = pandoc_wrapper.determine_pandoc_html_arguments({}, "system")
+    assert "color-scheme:light dark" in args
+    assert "color-scheme:light" in pandoc_wrapper.determine_pandoc_html_arguments({}, "light")
+    assert "color-scheme:dark" in pandoc_wrapper.determine_pandoc_html_arguments({}, "dark")
+
+
+def test_html_arguments_support_toc_and_crossref_options() -> None:
+    metadata = {"pandoc-options": ["toc", "crossref"]}
+    args = pandoc_wrapper.determine_pandoc_html_arguments(metadata)
+
+    assert "--toc" in args
+    crossref_index = args.index("pandoc-crossref")
+    assert args[crossref_index - 1] == "--filter"
+    # Citeproc runs after the crossref filter, like in the PDF path.
+    assert args.index("--citeproc") > crossref_index
+
+
+def test_html_arguments_pass_resource_path_from_work_dir() -> None:
+    os.environ["WORK_DIR"] = "/work"
+    args = pandoc_wrapper.determine_pandoc_html_arguments({})
+    assert args[args.index("--resource-path") + 1] == "/work"
+
+
+def test_html_arguments_citeproc_setup_matches_pdf_path() -> None:
+    args = pandoc_wrapper.determine_pandoc_html_arguments({})
+    assert "--citeproc" in args
+    csl = Path(args[args.index("--csl") + 1])
+    assert csl.name == "ieee.csl"
+    assert csl.is_file()
+
+
+def test_embed_diagrams_html_encodes_graphviz_as_data_url() -> None:
+    rendered = MagicMock(return_value="<svg>graph</svg>")
+    with patch.dict(pandoc.TOOLS, {"graphviz": pandoc.Tool(rendered, ".svg")}):
+        markdown, dark_variants = html.embed_diagrams_html(
+            "```graphviz [A figure|{#fig:x}]\ndigraph { a -> b }\n```\n", "system"
+        )
+
+    assert dark_variants == {}
+    assert markdown.startswith("\n![A figure](data:image/svg+xml;base64,")
+    assert "{#fig:x}" in markdown
+    rendered.assert_called_once_with("digraph { a -> b }\n")
+
+
+def test_embed_diagrams_html_renders_one_mermaid_svg_for_fixed_themes() -> None:
+    with patch.object(pandoc, "render_mermaid_svg", return_value="<svg>m</svg>") as render:
+        markdown, dark_variants = html.embed_diagrams_html("```mermaid\ngraph TD\n  A-->B\n```\n", "dark")
+
+    render.assert_called_once_with("graph TD\n  A-->B\n", "dark")
+    # The fence regex leaves the newline behind the closing fence in place.
+    assert markdown == f"\n![]({html._data_url('<svg>m</svg>')})\n"
+    assert dark_variants == {}
+
+
+def test_embed_diagrams_html_renders_both_mermaid_variants_for_system() -> None:
+    svgs = {"default": "<svg>light</svg>", "dark": "<svg>dark</svg>"}
+    with patch.object(pandoc, "render_mermaid_svg", side_effect=lambda markup, theme: svgs[theme]):
+        _, dark_variants = html.embed_diagrams_html("```mermaid\ngraph TD\n  A-->B\n```\n", "system")
+
+    light_url = html._data_url("<svg>light</svg>")
+    assert dark_variants == {light_url: html._data_url("<svg>dark</svg>")}
+
+
+def test_embed_dark_variants_wraps_mermaid_image_in_picture() -> None:
+    light = html._data_url("<svg>light</svg>")
+    dark = html._data_url("<svg>dark</svg>")
+    source = f'<figure><img src="{light}" alt="diagram" /><figcaption>diagram</figcaption></figure>'
+
+    result = html.embed_dark_variants(source, {light: dark})
+
+    assert result == (
+        f"<figure><picture>"
+        f'<source media="(prefers-color-scheme: dark)" srcset="{dark}" />'
+        f'<img src="{light}" alt="diagram" /></picture>'
+        f"<figcaption>diagram</figcaption></figure>"
+    )
+
+
+def test_embed_dark_variants_ignores_other_images() -> None:
+    source = '<img src="photo.png" alt="photo" />'
+    assert html.embed_dark_variants(source, {}) == source
+
+
+@patch("renderknecht.renderers.pandoc.subprocess.run")
+def test_render_mermaid_svg_passes_theme_config_to_mmdc(run: MagicMock) -> None:
+    """The Mermaid theme rides in the initialize config file given to mmdc."""
+    configs: list[dict] = []
+
+    def write_svg(command: list[str], **kwargs: object) -> MagicMock:
+        # The config file lives in a temporary directory that is gone when
+        # _run_mmdc returns, so read it while the command runs.
+        configs.append(json.loads(Path(command[command.index("-c") + 1]).read_text()))
+        Path(command[command.index("-o") + 1]).write_bytes(b"<svg>diagram</svg>")
+        return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+    run.side_effect = write_svg
+
+    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", "dark") == "<svg>diagram</svg>"
+
+    command = run.call_args.args[0]
+    assert configs == [{"theme": "dark"}]
+    assert command[command.index("-o") + 1].endswith(".svg")
+
+
+def test_render_markdown_html_runs_the_pipeline_and_wraps_dark_variants() -> None:
+    light = html._data_url("<svg>default</svg>")
+    dark = html._data_url("<svg>dark</svg>")
+    rendered_html = f'<figure><img src="{light}" alt="d" /><figcaption>d</figcaption></figure>'
+    processes: list = []
+
+    class FakeProcess:
+        returncode = 0
+
+        def __init__(self, command: list[str], **kwargs: object) -> None:
+            self.command = command
+            self.input = b""
+            processes.append(self)
+
+        def communicate(self, input: bytes | None = None) -> tuple[bytes, bytes]:
+            self.input = input or b""
+            return rendered_html.encode(), b""
+
+    with (
+        patch.object(pandoc, "render_mermaid_svg", side_effect=lambda markup, theme: f"<svg>{theme}</svg>"),
+        patch("renderknecht.renderers.html.subprocess.Popen", side_effect=FakeProcess),
+    ):
+        result = html.render_markdown_html("```mermaid\ngraph TD\n  A-->B\n```\n")
+
+    process = processes[0]
+    assert process.command[0] == "pandoc"
+    # The diagram reaches pandoc as the light data URL...
+    assert light in process.input.decode()
+    # ...and leaves the renderer wrapped in a picture with the dark variant.
+    assert f'srcset="{dark}"' in result.decode()
+    assert "<picture>" in result.decode()
+
+
+def test_render_markdown_html_reports_pandoc_failures() -> None:
+    class FailingProcess:
+        returncode = 1
+
+        def __init__(self, command: list[str], **kwargs: object) -> None:
+            pass
+
+        def communicate(self, input: bytes | None = None) -> tuple[bytes, bytes]:
+            return b"", b"pandoc died"
+
+    with (
+        pytest.raises(subprocess.CalledProcessError),
+        patch("renderknecht.renderers.html.subprocess.Popen", side_effect=FailingProcess),
+    ):
+        html.render_markdown_html("# Hello\n")
+
+
+def test_render_markdown_html_rejects_unknown_theme() -> None:
+    with pytest.raises(ValueError, match="banana"):
+        html.render_markdown_html("---\ntheme: banana\n---\n# Hello\n")
+
+
+def test_template_keeps_pandoc_essentials() -> None:
+    template = (pandoc._RESOURCES / "html-template.html").read_text()
+
+    assert 'class="markdown-body"' in template
+    assert "$styles.html()$" in template
+    assert "charset" in template
+    assert "viewport" in template
+    assert "Untitled document" in template
+    assert "$table-of-contents$" in template
+    assert "$if(title)$$pagetitle$$else$Untitled document$endif$" in template
+    assert "$math$" in template
+
+
+def test_vendored_stylesheets_are_bundled_and_licensed() -> None:
+    for name in ("github-markdown.css", "github-markdown-light.css", "github-markdown-dark.css"):
+        css = pandoc._RESOURCES / name
+        assert css.is_file()
+        assert ".markdown-body" in css.read_text()
+    license_text = (pandoc._RESOURCES / "LICENSE-github-markdown-css").read_text()
+    assert "MIT License" in license_text
+    assert (pandoc._RESOURCES / "github-markdown-css-VENDORED.md").is_file()
+
+
+def test_cli_default_renders_pdf(
+    monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr("sys.argv", ["renderknecht", "# Hello\n"])
+    with patch("renderknecht.cli.pandoc.render_markdown", return_value=b"%PDF-1.7") as render_pdf:
+        cli_main()
+
+    render_pdf.assert_called_once_with("# Hello\n", [])
+    assert capsysbinary.readouterr().out == b"%PDF-1.7"
+
+
+def test_cli_html_flag_dispatches_to_html_renderer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.argv", ["renderknecht", "--format", "html", "# Hello\n"])
+    with patch("renderknecht.cli.html.render_markdown_html", return_value=b"<html></html>") as render_html:
+        cli_main()
+
+    render_html.assert_called_once_with("# Hello\n")
+
+
+def test_cli_invalid_format_exits_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.argv", ["renderknecht", "--format", "docx", "# Hello\n"])
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 2
+
+
+def test_cli_missing_tool_fails_cleanly(
+    monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A missing external tool exits nonzero with empty stdout, without a traceback."""
+    monkeypatch.setattr(
+        "sys.argv", ["renderknecht", "--format", "html", "```mermaid\ngraph TD\n  A-->B\n```\n"]
+    )
+
+    def raise_not_found(*args: object, **kwargs: object) -> None:
+        raise FileNotFoundError(2, "No such file or directory", "mmdc")
+
+    with (
+        pytest.raises(SystemExit) as exc,
+        patch("renderknecht.renderers.pandoc.render_mermaid_svg", side_effect=raise_not_found),
+    ):
+        cli_main()
+    assert exc.value.code == 1
+    assert capsysbinary.readouterr().out == b""
+    assert "mmdc" in caplog.text
+
+
+def test_cli_html_rejects_unknown_theme_with_nonzero_exit(
+    monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An unsupported front-matter theme fails the render, without stdout output."""
+    monkeypatch.setattr("sys.argv", ["renderknecht", "--format", "html", "---\ntheme: banana\n---\n"])
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 1
+    assert capsysbinary.readouterr().out == b""
+    assert "banana" in caplog.text

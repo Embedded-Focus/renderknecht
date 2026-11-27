@@ -33,3 +33,15 @@ def test_main_mounts_cwd_as_work(provide_env: None, monkeypatch: pytest.MonkeyPa
     cmd = mock_exec.call_args[0][1]
     assert "/work:ro" in " ".join(cmd)
     assert "WORK_DIR=/work" in cmd
+
+
+def test_main_forwards_format_flag_to_the_container(
+    provide_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wrapper passes --format and everything after it to the renderer."""
+    os.environ["RENDERKNECHT_RUNTIME"] = "podman"
+    monkeypatch.setattr(sys, "argv", ["renderknecht-wrapper", "--format", "html"])
+    with patch("renderknecht.podman_wrapper.os.execvp") as mock_exec:
+        main()
+    cmd = mock_exec.call_args[0][1]
+    assert cmd[-3:] == ["render", "--format", "html"]

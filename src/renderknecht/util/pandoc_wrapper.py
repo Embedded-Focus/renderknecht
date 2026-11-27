@@ -22,6 +22,24 @@ def pdf_engine() -> str:
     return os.environ.get("PDF_ENGINE", DEFAULT_PDF_ENGINE)
 
 
+#: The HTML export themes a document can pick with the `theme` front-matter
+#: key. Each entry carries (in order): the vendored github-markdown-css
+#: variant to inline, the `color-scheme` declaration for `:root`, and the
+#: Mermaid themes to render. The combined stylesheet of the `system` theme
+#: switches palettes through `@media (prefers-color-scheme)`; the separate
+#: light and dark variants exist because that media query cannot be forced
+#: against the operating system preference. Mermaid bakes its colors into
+#: the SVG, so the `system` theme needs one diagram per palette.
+HTML_THEMES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "light": ("github-markdown-light.css", "light", ("default",)),
+    "dark": ("github-markdown-dark.css", "dark", ("dark",)),
+    "system": ("github-markdown.css", "light dark", ("default", "dark")),
+}
+
+#: The theme a document gets when its front matter names none.
+DEFAULT_HTML_THEME = "system"
+
+
 def determine_pandoc_arguments(metadata: YAMLMetadata) -> list[str]:
     pandoc_options: list = (metadata or {}).get("pandoc-options", [])
 
@@ -65,5 +83,65 @@ def determine_pandoc_arguments(metadata: YAMLMetadata) -> list[str]:
             "--number-sections",
             "--toc",
         ]
+
+    return pandoc_args
+
+
+def determine_pandoc_html_arguments(metadata: YAMLMetadata, theme: str = DEFAULT_HTML_THEME) -> list[str]:
+    """Build the pandoc command for the standalone HTML export.
+
+    The command keeps the PDF path's Markdown dialect (plus task lists), its
+    citeproc/CSL setup and its filter order for cross-references and
+    citations, but drops everything that only the LaTeX path consumes: the
+    Eisvogel template, the pdf engine, the ascii-code lua filter and the
+    pandoc-latex-environment filter. The bundled github-markdown-css variant
+    for `theme` is inlined through the `stylesheet` template variable.
+
+    :param metadata: Document metadata with the `pandoc-options` entries.
+    :param theme: One of :data:`HTML_THEMES`. The caller validates the value
+        and raises for an unknown one.
+    :returns: The pandoc argument list for the HTML writer.
+    :raises KeyError: if `theme` is not a key of :data:`HTML_THEMES`.
+    """
+    pandoc_options: list = (metadata or {}).get("pandoc-options", [])
+    stylesheet, color_scheme, _ = HTML_THEMES[theme]
+
+    pandoc_args = [
+        "pandoc",
+        "-s",
+        "-f",
+        # The same dialect as the PDF path, plus task lists. GitHub-flavored
+        # Markdown alone would reinterpret documents that already render
+        # correctly through the PDF path.
+        "markdown+citations+grid_tables+implicit_figures+table_captions+tex_math_dollars+task_lists",
+        "-t",
+        "html5",
+        "--template",
+        str(_RESOURCES / "html-template.html"),
+        "--variable",
+        f"color-scheme:{color_scheme}",
+        "--variable",
+        f"stylesheet:{(_RESOURCES / stylesheet).read_text()}",
+        "--syntax-highlighting=idiomatic",
+        "--figure-caption-position=below",
+        "--table-caption-position=below",
+    ]
+
+    if "crossref" in pandoc_options:
+        pandoc_args += ["--filter", "pandoc-crossref"]
+
+    pandoc_args += [
+        "--citeproc",
+        "--csl",
+        str(_RESOURCES / "ieee.csl"),
+    ]
+
+    if work_dir := os.environ.get("WORK_DIR"):
+        pandoc_args += ["--resource-path", work_dir]
+
+    if "toc" in pandoc_options:
+        # GitHub-style pages do not number their headings, so the HTML export
+        # builds the table of contents without --number-sections.
+        pandoc_args += ["--toc"]
 
     return pandoc_args
