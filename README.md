@@ -22,7 +22,8 @@
 **[Markdown Front Matter](#markdown-front-matter)** ·
 **[Diagrams](#diagrams)** ·
 **[Container Stack](#container-stack-hedgedoc--renderknecht)** ·
-**[Resource Overrides](#advanced-resource-overrides)**
+**[Resource Overrides](#advanced-resource-overrides)** ·
+**[Future Work](#future-work)**
 
 </div>
 
@@ -431,3 +432,39 @@ Override the image name used by the wrapper:
 ```sh
 RENDERKNECHT_IMAGE=renderknecht:dev renderknecht-wrapper < input.md > output.pdf
 ```
+
+## Future work
+
+These items are known and open. None of them blocks a render today.
+
+- **Colors for code in the HTML export.** The HTML export writes code blocks
+  without colors (`<pre class="python"><code>`), because the renderer passes
+  `--syntax-highlighting=idiomatic` to pandoc. The PDF export is not affected.
+  One way is pandoc's own highlighting, with one style for the light and one
+  for the dark theme. This decision waits for a manual review of the HTML
+  pages.
+- **PlantUML in render mode.** The PlantUML server exists only in the compose
+  stack, so `renderknecht-wrapper` cannot render `plantuml` blocks. Java and
+  `plantuml.jar` in the image would fix this, but they make the image larger.
+  For now, PlantUML stays a separate service.
+- **Diagrams on dark pages.** GraphViz and PlantUML diagrams keep their light
+  colors in the `dark` and `system` themes. Only Mermaid diagrams get a dark
+  variant.
+- **Web server in serve mode.** Serve mode runs Flask's built-in development
+  server, although `gunicorn` is already a dependency. The app has no page at
+  `/`, so a request there gets a 404.
+- **Container user.** The renderer runs as root in the container, so Chrome
+  must run with `--no-sandbox`. A non-root user would let Chrome keep its
+  sandbox.
+- **Other CPU types.** The image downloads the amd64 builds of uv, pandoc,
+  pandoc-crossref and Node.js, so it builds on amd64 only.
+- **Full npm pinning.** The build pins mermaid-cli and mermaid only. npm picks
+  the newest matching build of every package that mermaid-cli needs. A
+  committed `package-lock.json` with `npm ci` would pin the whole tree.
+- **Image size.** The image is 3.19 GB uncompressed. Debian's TeX Live is the
+  largest part. Upstream TeX Live with a minimal scheme would be smaller, but
+  the image stays with Debian's packages for now. `texlive-plain-generic`
+  (67 MB) is in the image for one file, `texfonts.map`, that pdfLaTeX reads.
+- **A rule at the start of a document.** A document that starts with a `---`
+  line and has a second `---` line further down is read as having front
+  matter. Start such a document with a heading or a blank line.
