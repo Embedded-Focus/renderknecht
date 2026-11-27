@@ -84,6 +84,37 @@ def test_prepare_markdown_html_expands_authors_and_today_date() -> None:
     assert metadata["date"] != "today"
 
 
+def test_prepare_markdown_html_applies_preamble_lang(tmp_path: Path) -> None:
+    """A `lang` in the user preamble reaches the HTML export."""
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("lang: de\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+
+    _, metadata = html.prepare_markdown_html("---\ntitle: x\n---\n")
+
+    assert metadata["lang"] == "de"
+
+
+def test_prepare_markdown_html_document_overrides_preamble(tmp_path: Path) -> None:
+    """The document's front matter wins over the preamble."""
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("lang: de\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+
+    _, metadata = html.prepare_markdown_html("---\nlang: en\n---\n")
+
+    assert metadata["lang"] == "en"
+
+
+def test_prepare_markdown_html_drops_preamble_latex_keys() -> None:
+    """The bundled preamble's LaTeX keys must not reach the HTML export."""
+    _, metadata = html.prepare_markdown_html("---\ntitle: x\n---\n")
+
+    assert "header-includes" not in metadata
+    assert "fontfamily" not in metadata
+    assert not any(key.startswith("titlepage") for key in metadata)
+
+
 def test_prepare_markdown_html_defaults_to_linked_citations() -> None:
     """The HTML export mirrors the bundled PDF preamble's linked citations."""
     _, metadata = html.prepare_markdown_html("---\ntitle: x\n---\n\nSee [@source].\n")

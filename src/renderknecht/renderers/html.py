@@ -75,14 +75,17 @@ def resolve_theme(markdown: str) -> str:
 def _prepare_metadata(document_yaml: str) -> dict:
     """Build the pandoc metadata for the HTML export from the document's front matter.
 
-    Expands authors, replaces the `date: today` sentinel, and drops the
-    LaTeX-only keys. A document that sets `link-citations: false` keeps its
-    choice.
+    Merges the preamble under the document, so the document's keys win, then
+    drops the LaTeX-only keys from the merged result. Expands authors and
+    replaces the `date: today` sentinel. The bundled preamble sets
+    `link-citations: true`; a document that sets `link-citations: false`
+    keeps its choice.
 
     :param document_yaml: The raw YAML between the front-matter fences.
     :returns: The metadata dict that goes back into the document front matter.
     """
-    metadata: dict = yaml.load(f"---\n{document_yaml}", Loader=SafeLoader) or {}
+    document: dict = yaml.load(f"---\n{document_yaml}", Loader=SafeLoader) or {}
+    metadata = {**pandoc.load_preamble(), **document}
     metadata = {
         key: value
         for key, value in metadata.items()
@@ -90,7 +93,6 @@ def _prepare_metadata(document_yaml: str) -> dict:
     }
     metadata = pandoc.augment_authors(metadata, pandoc.load_authors()) or {}
     pandoc.resolve_today(metadata)
-    metadata.setdefault("link-citations", True)
     return metadata
 
 
