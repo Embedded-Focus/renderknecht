@@ -108,11 +108,20 @@ def test_prepare_markdown_html_drops_latex_metadata() -> None:
     assert "pandoc-latex-environment" not in metadata
 
 
-def test_prepare_markdown_html_keeps_document_intact_without_front_matter() -> None:
-    markdown = "# Hello, World!\n"
-    enriched, metadata = html.prepare_markdown_html(markdown)
-    assert enriched == markdown
-    assert metadata == {}
+def test_prepare_markdown_html_keeps_body_intact_without_front_matter() -> None:
+    markdown = "# Hello, World!\n\n---\n\ntext\n"
+    enriched, _ = html.prepare_markdown_html(markdown)
+    assert enriched.startswith("---\n")
+    assert enriched.endswith("---\n" + markdown)
+
+
+def test_prepare_markdown_html_reads_preamble_without_front_matter(tmp_path: Path) -> None:
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("theme: dark\nlang: de-AT\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+    _, metadata = html.prepare_markdown_html("# Hello\n")
+    assert metadata["lang"] == "de-AT"
+    assert html.resolve_theme(metadata) == "dark"
 
 
 def test_prepare_markdown_html_expands_authors_and_today_date() -> None:

@@ -97,8 +97,7 @@ theme: system   # light, dark or system (default)
 
 To set a default for all your documents, put `theme` in your
 `~/.config/renderknecht/preamble.yaml`. The document's own `theme` key wins.
-A document without any front matter gets no preamble, so it always uses
-`system`.
+A document without any front matter gets the preamble too.
 
 GraphViz and PlantUML diagrams keep their own baked-in colors and read best on
 a light page. The HTML export renders Mermaid diagrams as SVG; the PDF export
@@ -122,7 +121,8 @@ Any file present there takes priority over the bundled defaults.
 ## Markdown front matter
 
 Renderknecht merges the default preamble with the document's YAML front matter.
-The document always wins over preamble defaults. Example:
+The document always wins over preamble defaults. A document without front
+matter gets the preamble alone. Example:
 
 ```yaml
 ---
