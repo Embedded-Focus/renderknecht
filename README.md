@@ -95,6 +95,11 @@ theme: system   # light, dark or system (default)
   rendered once per palette and the browser picks between them.
 - `light` and `dark` pin the page to one palette.
 
+To set a default for all your documents, put `theme` in your
+`~/.config/renderknecht/preamble.yaml`. The document's own `theme` key wins.
+A document without any front matter gets no preamble, so it always uses
+`system`.
+
 GraphViz and PlantUML diagrams keep their own baked-in colors and read best on
 a light page. The HTML export renders Mermaid diagrams as SVG; the PDF export
 keeps its PDF output. LaTeX-specific front matter (header includes, fonts,

@@ -1,9 +1,9 @@
 """Standalone HTML5 export, beside the PDF renderer in :mod:`renderknecht.renderers.pandoc`.
 
 The HTML path reuses the PDF path's Markdown dialect, diagram fence handling,
-citeproc setup and bibliography heading behavior, but none of its LaTeX
-preamble: the bundled preamble, the Eisvogel template, LaTeX header includes
-and the pandoc-latex-environment filter produce no output for HTML. Diagrams
+citeproc setup, preamble and bibliography heading behavior, but none of its
+LaTeX parts: the Eisvogel template, the LaTeX-only preamble keys and the
+pandoc-latex-environment filter produce no output for HTML. Diagrams
 are embedded as ``data:image/svg+xml;base64`` URLs, so the exported page
 survives the end of the process that produced it and renders offline.
 """
@@ -15,7 +15,6 @@ import subprocess
 import yaml
 from yaml import SafeLoader
 
-from ..util import yaml as util_yaml
 from ..util.pandoc_wrapper import (
     DEFAULT_HTML_THEME,
     HTML_THEMES,
@@ -56,23 +55,20 @@ class UnsupportedThemeError(ValueError):
     """The document names a `theme` that :data:`HTML_THEMES` does not have."""
 
 
-def resolve_theme(markdown: str) -> str:
-    """Return the HTML theme a document picks with its `theme` front-matter key.
+def resolve_theme(metadata: dict) -> str:
+    """Return the HTML theme that the `theme` metadata key picks.
 
-    A missing key or a null value means the default theme. Anything else
-    must name a theme that exists.
+    Pass the metadata from :func:`prepare_markdown_html`, so that a `theme`
+    in the preamble applies and the document's own key wins over it. A
+    missing key or a null value means the default theme. Anything else must
+    name a theme that exists.
 
-    :param markdown: Markdown document with optional YAML front matter.
+    :param metadata: Merged preamble and document metadata.
     :returns: One of the keys of :data:`HTML_THEMES`.
-    :raises UnsupportedThemeError: if the document names a theme that does
+    :raises UnsupportedThemeError: if the metadata names a theme that does
         not exist, or a value that is not a string.
     """
-    match = _FRONT_MATTER.search(markdown)
-    theme: str | None = None
-    if match:
-        metadata: util_yaml.YAMLMetadata = yaml.load(f"---\n{match.group(1)}", Loader=SafeLoader)
-        if metadata and metadata.get("theme") is not None:
-            theme = metadata["theme"]
+    theme = metadata.get("theme")
     if theme is None:
         theme = DEFAULT_HTML_THEME
     if not isinstance(theme, str) or theme not in HTML_THEMES:
@@ -206,12 +202,13 @@ def render_markdown_html(markdown: str) -> bytes:
 
     :param markdown: Markdown document.
     :returns: The standalone HTML document as UTF-8 bytes.
-    :raises UnsupportedThemeError: if the document names an unsupported `theme`.
+    :raises UnsupportedThemeError: if the document or the preamble names an
+        unsupported `theme`.
     :raises subprocess.CalledProcessError: if pandoc or a diagram command
         fails.
     """
-    theme = resolve_theme(markdown)
     markdown, metadata = prepare_markdown_html(markdown)
+    theme = resolve_theme(metadata)
     markdown, dark_variants = embed_diagrams_html(markdown, theme)
     markdown = pandoc.append_references(markdown, metadata)
 
