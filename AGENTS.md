@@ -266,10 +266,17 @@ versions, URLs and checksums live in `github-markdown-css-VENDORED.md`.
   document front-matter `header-includes` from replacing the preamble entries.
   A wrong font does not fail the build, so look at a rendered PDF after you change
   the template or the Debian snapshot.
-- The default preamble needs `tcolorbox`, so the image needs `texlive-latex-extra`. That
-  package arrives through Recommends, not by name. If you turn Recommends off, add
-  `texlive-latex-extra` to the package list. The render in the image build finds this
-  kind of fault.
+- The image installs apt packages without Recommends. The default preamble needs
+  `tcolorbox`, so the image needs `texlive-latex-extra`. That package comes in as a
+  hard dependency of `texlive-xetex`, not by name. Recommends brought in three
+  packages that the renders use, so the list names them now: `fonts-urw-base35`
+  (Nimbus Roman, which fontconfig picks for the Times labels of GraphViz),
+  `lmodern` (Eisvogel loads `lmodern.sty` under pdfLaTeX), and
+  `texlive-plain-generic` (`texfonts.map`, which pdfLaTeX reads). The build also
+  names `unzip`, because puppeteer unpacks the Chrome download with it. The
+  renders in the image build find a missing TeX package. A missing font does
+  not fail them, so compare the fonts of a rendered PDF after you change the
+  list.
 - The PDF runs through XeTeX by default (`--pdf-engine xelatex` in
   `util/pandoc_wrapper.py`). XeTeX reads every Unicode character natively, so a
   document with `e⁻` or `H₂O` renders instead of dying with "not set up for use
