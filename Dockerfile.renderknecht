@@ -56,9 +56,7 @@ RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${S
     && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot \
     && apt-get update \
     && apt-get install -yy \
-        bind9-dnsutils \
         ca-certificates \
-        curl \
         fontconfig \
         fonts-lmodern=2.005-1 \
         fonts-liberation \
@@ -84,7 +82,6 @@ RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${S
         libxkbcommon0 \
         libxrandr2 \
         python3=3.13.5-1 \
-        python3-venv \
         texlive-fonts-extra=2024.20250309-2 \
         texlive-lang-german=2024.20250309-1 \
         texlive-latex-base=2024.20250309-1 \
@@ -164,7 +161,8 @@ RUN wget -q -O /tmp/node.tar.xz "https://nodejs.org/dist/${NODE_VERSION}/node-${
 #
 # Chrome comes from the puppeteer version inside mermaid-cli, so that version sets the
 # Chrome build. mermaid-cli starts the Chrome headless shell, so only that build is
-# here. The build deletes old revisions, because each one costs about 300 MB.
+# here. The build deletes old revisions, because each one costs about 300 MB. It
+# also empties the npm cache, because only the install reads it.
 RUN PUPPETEER_SKIP_DOWNLOAD=1 npm install --global --no-audit --no-fund \
         "@mermaid-js/mermaid-cli@${MERMAID_CLI_VERSION}" "mermaid@${MERMAID_VERSION}" \
     && test ! -e /usr/local/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/mermaid \
@@ -174,7 +172,8 @@ RUN PUPPETEER_SKIP_DOWNLOAD=1 npm install --global --no-audit --no-fund \
     && "$puppeteer_bin" browsers install chrome-headless-shell \
     && ls -d /root/.cache/puppeteer/chrome-headless-shell/* 2>/dev/null | sort -V | head -n -1 \
             | xargs --no-run-if-empty rm -rf \
-    && mmdc --version
+    && mmdc --version \
+    && npm cache clean --force
 
 # Chromium must run without its sandbox, because it runs as root in the container.
 RUN mkdir -p /etc/renderknecht \
@@ -206,17 +205,18 @@ RUN wget -q -O /tmp/eisvogel.tar.gz \
 ARG GIT_HASH=unknown
 ENV RENDERKNECHT_GIT_HASH=$GIT_HASH
 
-# We just copy the whole application including tests into the pandoc directory.
-# I don't care that this is not perfect. We also use the Flask built-in webserver.
-# That's all good enough for what we want to achieve ...
+# The image gets the package and its resources, not the tests. Serve mode uses the
+# Flask built-in webserver, which is good enough for this use.
 
 COPY ./pyproject.toml ./uv.lock ./README.md ${PANDOC_DIR}/
 COPY ./src/renderknecht/ ${PANDOC_DIR}/src/renderknecht/
 
 WORKDIR ${PANDOC_DIR}
 
-# --locked stops the build when uv.lock does not match pyproject.toml.
-RUN uv sync --locked
+# --locked stops the build when uv.lock does not match pyproject.toml. --no-dev
+# leaves out the test and lint tools, and --no-cache keeps uv's download cache
+# out of the image.
+RUN uv sync --locked --no-dev --no-cache
 
 ENV PATH=${PANDOC_DIR}/.venv/bin:${PATH}
 
