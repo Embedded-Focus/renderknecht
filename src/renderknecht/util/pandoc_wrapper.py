@@ -118,6 +118,8 @@ def determine_pandoc_html_arguments(metadata: YAMLMetadata, theme: str = DEFAULT
         "html5",
         "--template",
         str(_RESOURCES / "html-template.html"),
+        "--metadata",
+        "document-css=false",
         "--variable",
         f"color-scheme:{color_scheme}",
         "--variable",

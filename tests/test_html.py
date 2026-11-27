@@ -118,6 +118,13 @@ def test_html_arguments_enable_task_lists_on_the_pdf_dialect() -> None:
     assert "+tex_math_dollars" in reader
 
 
+def test_html_arguments_disable_pandoc_document_css() -> None:
+    """Pandoc's default document CSS must not narrow the page to 36em."""
+    args = pandoc_wrapper.determine_pandoc_html_arguments({}, "light")
+    index = args.index("--metadata")
+    assert args[index + 1] == "document-css=false"
+
+
 def test_html_arguments_inline_the_theme_stylesheet() -> None:
     """The stylesheet rides in a template variable, not as a file reference."""
     args = pandoc_wrapper.determine_pandoc_html_arguments({}, "system")
