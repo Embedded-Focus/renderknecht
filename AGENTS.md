@@ -234,7 +234,8 @@ The page is styled with the vendored github-markdown-css files. The renderer
 merges the preamble under the document front matter and drops the LaTeX-only
 keys (`LATEX_ONLY_METADATA_KEYS` in `renderers/html.py`). It turns off pandoc's
 default document CSS with `-M document-css=false`, because that CSS narrows the
-page to 36em.
+page to 36em. `resolve_theme` reads the merged metadata, so a `theme` in the
+preamble sets a default and the document's own key wins.
 
 The HTML export renders Mermaid as SVG, not as PDF. It embeds every diagram as
 a `data:image/svg+xml;base64` URL, so the page works after the container is

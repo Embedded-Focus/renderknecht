@@ -40,32 +40,59 @@ titlepage-logo: logo.pdf
 """
 
 
+def _theme(document: str) -> str:
+    """Resolve the theme the way the renderer does: from the merged metadata."""
+    _, metadata = html.prepare_markdown_html(document)
+    return html.resolve_theme(metadata)
+
+
 def test_resolve_theme_defaults_to_system() -> None:
-    assert html.resolve_theme("# Hello\n") == "system"
-    assert html.resolve_theme("---\ntitle: x\n---\n# Hello\n") == "system"
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    assert _theme("# Hello\n") == "system"
+    assert _theme("---\ntitle: x\n---\n# Hello\n") == "system"
 
 
 @pytest.mark.parametrize("theme", ["light", "dark", "system"])
 def test_resolve_theme_reads_front_matter_key(theme: str) -> None:
-    assert html.resolve_theme(f"---\ntheme: {theme}\n---\n# Hello\n") == theme
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    assert _theme(f"---\ntheme: {theme}\n---\n# Hello\n") == theme
 
 
 def test_resolve_theme_rejects_non_string_theme() -> None:
     """A theme value that is not a string must fail the render."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
     for value in ("[dark]", "1"):
         with pytest.raises(html.UnsupportedThemeError, match="Unsupported theme"):
-            html.resolve_theme(f"---\ntheme: {value}\n---\n# Hello\n")
+            _theme(f"---\ntheme: {value}\n---\n# Hello\n")
 
 
 def test_resolve_theme_treats_null_as_default() -> None:
     """A missing key and an explicit null both mean the default theme."""
-    assert html.resolve_theme("# Hello\n") == "system"
-    assert html.resolve_theme("---\ntheme: null\n---\n# Hello\n") == "system"
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    assert _theme("# Hello\n") == "system"
+    assert _theme("---\ntheme: null\n---\n# Hello\n") == "system"
 
 
 def test_resolve_theme_rejects_unknown_theme() -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
     with pytest.raises(ValueError, match="banana"):
-        html.resolve_theme("---\ntheme: banana\n---\n# Hello\n")
+        _theme("---\ntheme: banana\n---\n# Hello\n")
+
+
+def test_resolve_theme_reads_preamble_theme(tmp_path: Path) -> None:
+    """A `theme` in the user preamble applies when the document sets none."""
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("theme: dark\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+    assert _theme("---\ntitle: x\n---\n# Hello\n") == "dark"
+
+
+def test_resolve_theme_document_overrides_preamble_theme(tmp_path: Path) -> None:
+    """The document's `theme` wins over the preamble's."""
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("theme: dark\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+    assert _theme("---\ntheme: light\n---\n# Hello\n") == "light"
 
 
 def test_prepare_markdown_html_drops_latex_metadata() -> None:
