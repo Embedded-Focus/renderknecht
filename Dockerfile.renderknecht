@@ -43,6 +43,13 @@ ENV UV_PYTHON_DOWNLOADS=never
 # The names that start with lib and carry no version are libraries. The Chrome
 # headless shell needs them to start. The list comes from ldd on that binary. Node.js
 # needs libstdc++6, which is in that group too.
+#
+# apt installs no Recommends. They pulled in a Java runtime, Mesa drivers and
+# other packages that no render uses. The renders do use three packages that
+# came through Recommends before, so the list names them: fonts-urw-base35 for
+# the Times labels of GraphViz, lmodern for Eisvogel under pdfLaTeX, and
+# texlive-plain-generic for texfonts.map. puppeteer needs unzip to unpack Chrome.
+#
 # The PDF runs through XeTeX, which reads every Unicode character natively.
 # pdfLaTeX would stop on characters such as e⁻ (U+207B) that no mapping table
 # covers. texlive-xetex brings the engine, and texlive-latex-extra (a hard
@@ -55,11 +62,12 @@ RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${S
         > /etc/apt/sources.list \
     && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot \
     && apt-get update \
-    && apt-get install -yy \
+    && apt-get install -yy --no-install-recommends \
         ca-certificates \
         fontconfig \
         fonts-lmodern=2.005-1 \
         fonts-liberation \
+        fonts-urw-base35=20200910-8 \
         graphviz=2.42.4-3 \
         libasound2t64 \
         libatk-bridge2.0-0t64 \
@@ -81,14 +89,17 @@ RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${S
         libxfixes3 \
         libxkbcommon0 \
         libxrandr2 \
+        lmodern=2.005-1 \
         python3=3.13.5-1 \
         texlive-fonts-extra=2024.20250309-2 \
         texlive-lang-german=2024.20250309-1 \
         texlive-latex-base=2024.20250309-1 \
         texlive-pictures=2024.20250309-1 \
+        texlive-plain-generic=2024.20250309-2 \
         texlive-science=2024.20250309-2 \
         texlive-xetex=2024.20250309-1 \
         wget \
+        unzip \
         xz-utils \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
