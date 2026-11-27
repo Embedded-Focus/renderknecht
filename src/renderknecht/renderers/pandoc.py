@@ -856,6 +856,25 @@ def load_preamble() -> dict[str, Any]:
     return preamble_data or {}
 
 
+#: The YAML front matter at the very start of a document.
+FRONT_MATTER = re.compile(r"^---\s*(.*?)---", re.DOTALL)
+
+
+def with_front_matter(markdown: str) -> str:
+    """Return the document with an empty front matter block when it has none.
+
+    The preamble and the driver defaults go into the front matter. A document
+    without one would get neither, and Eisvogel then loads the `sourcesans`
+    package that Debian trixie does not ship, so the PDF render stops.
+
+    :param markdown: Markdown document with optional YAML front matter.
+    :returns: The document, starting with a front matter block.
+    """
+    if FRONT_MATTER.match(markdown):
+        return markdown
+    return f"---\n---\n{markdown}"
+
+
 def augment_yaml_preamble(hedgedoc_markdown: str) -> tuple[str, util_yaml.YAMLMetadata]:
     # The values come from YAML documents and hold strings, lists, and nested
     # maps. Any keeps the type checker out of the way without a runtime change.
@@ -974,12 +993,7 @@ def augment_yaml_preamble(hedgedoc_markdown: str) -> tuple[str, util_yaml.YAMLMe
 
         return f"---\n{yaml.dump(augmented_metadata, default_flow_style=False, indent=2)}---"
 
-    return re.sub(
-        r"^---\s*(.*?)---",
-        replace,
-        hedgedoc_markdown,
-        flags=re.DOTALL,
-    ), augmented_metadata
+    return FRONT_MATTER.sub(replace, with_front_matter(hedgedoc_markdown)), augmented_metadata
 
 
 def append_references(markdown: str, yaml_metadata: util_yaml.YAMLMetadata) -> str:

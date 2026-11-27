@@ -199,6 +199,38 @@ def test_landscapepage_needs_no_front_matter() -> None:
     assert metadata["pandoc-latex-environment"]["landscapepage"] == ["landscapepage"]
 
 
+def test_augment_yaml_preamble_applies_defaults_without_front_matter() -> None:
+    """A document without front matter gets the preamble and the font defaults.
+
+    Without them, Eisvogel loads the `sourcesans` package, which Debian trixie
+    does not ship, and the PDF render stops.
+    """
+    os.environ.pop("PDF_ENGINE", None)
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown, metadata = pandoc.augment_yaml_preamble("# Hello\n\ntext\n")
+    assert metadata is not None
+    assert metadata["fontfamily"] == "sourcesanspro"
+    assert metadata["mainfont"] == "Source Sans Pro"
+    assert markdown.startswith("---\n")
+    assert markdown.endswith("---\n# Hello\n\ntext\n")
+
+
+def test_augment_yaml_preamble_reads_preamble_without_front_matter(tmp_path: Path) -> None:
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("lang: de-AT\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+    _, metadata = pandoc.augment_yaml_preamble("# Hello\n")
+    assert metadata is not None
+    assert metadata["lang"] == "de-AT"
+
+
+def test_augment_yaml_preamble_keeps_horizontal_rule_without_front_matter() -> None:
+    """A `---` rule in the body is not front matter, so it stays in the body."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown, _ = pandoc.augment_yaml_preamble("# Hello\n\n---\n\ntext\n")
+    assert markdown.endswith("---\n# Hello\n\n---\n\ntext\n")
+
+
 def test_sheet_pages_need_no_front_matter() -> None:
     """A plain document gets every sheet environment and its class binding.
 
@@ -362,23 +394,13 @@ def test_merge_environments_combines_and_deduplicates() -> None:
 
 
 def test_embed_images_skips_rewrite_when_not_mounted() -> None:
-    tmp_files: pandoc.TemporaryFiles = []
-    markdown, metadata = pandoc.prepare_markdown("some text", tmp_files)
-    assert markdown == "some text"
-    assert not metadata
-    assert not tmp_files
+    assert pandoc.embed_images("some text") == "some text"
 
 
 def test_embed_images_rewrites_uploads_url(tmp_path: Path) -> None:
     with patch("renderknecht.renderers.pandoc._UPLOADS_DIR", tmp_path):
-        tmp_files: pandoc.TemporaryFiles = []
-        markdown, metadata = pandoc.prepare_markdown(
-            "foo https://hedgedoc.example.com/uploads/image.png bar",
-            tmp_files,
-        )
+        markdown = pandoc.embed_images("foo https://hedgedoc.example.com/uploads/image.png bar")
     assert markdown == f"foo {tmp_path}/image.png bar"
-    assert not metadata
-    assert not tmp_files
 
 
 def test_embed_graphviz_empty() -> None:

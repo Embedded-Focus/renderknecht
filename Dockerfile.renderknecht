@@ -333,6 +333,13 @@ RUN printf -- '---\npandoc-options: [crossref]\n---\n\n# One {#sec:one}\n\nA for
 RUN PDF_ENGINE=pdflatex python -c "from pathlib import Path; from renderknecht.renderers import pandoc; tmp = []; Path('/tmp/smoke-pdflatex.pdf').write_bytes(pandoc.render_markdown(Path('/tmp/smoke.md').read_text(), tmp))" \
     && grep -q '%PDF-' /tmp/smoke-pdflatex.pdf && rm -f /tmp/smoke-pdflatex.pdf
 
+# A render of a document without front matter. The preamble and the font
+# defaults travel in the front matter, so the driver adds an empty one. Without
+# it, Eisvogel asks for the sourcesans package, and the render stops.
+RUN printf '# One\n\nPlain text with `code`.\n' > /tmp/smoke-plain.md \
+    && python -c "from pathlib import Path; from renderknecht.renderers import pandoc; tmp = []; Path('/tmp/smoke-plain.pdf').write_bytes(pandoc.render_markdown(Path('/tmp/smoke-plain.md').read_text(), tmp))" \
+    && grep -q '%PDF-' /tmp/smoke-plain.pdf && rm -f /tmp/smoke-plain.md /tmp/smoke-plain.pdf
+
 # One HTML render at build time through the same code path that a real document
 # uses. The test reads the HTML template and the vendored github-markdown-css
 # files and inlines the stylesheet. The front matter picks the system theme, so
