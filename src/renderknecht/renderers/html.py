@@ -52,22 +52,32 @@ LATEX_ONLY_METADATA_KEYS = frozenset(
 )
 
 
+class UnsupportedThemeError(ValueError):
+    """The document names a `theme` that :data:`HTML_THEMES` does not have."""
+
+
 def resolve_theme(markdown: str) -> str:
     """Return the HTML theme a document picks with its `theme` front-matter key.
 
+    A missing key or a null value means the default theme. Anything else
+    must name a theme that exists.
+
     :param markdown: Markdown document with optional YAML front matter.
     :returns: One of the keys of :data:`HTML_THEMES`.
-    :raises ValueError: if the document names a theme that does not exist.
+    :raises UnsupportedThemeError: if the document names a theme that does
+        not exist, or a value that is not a string.
     """
     match = _FRONT_MATTER.search(markdown)
-    theme = DEFAULT_HTML_THEME
+    theme: str | None = None
     if match:
         metadata: util_yaml.YAMLMetadata = yaml.load(f"---\n{match.group(1)}", Loader=SafeLoader)
-        if metadata and isinstance(metadata.get("theme"), str):
+        if metadata and metadata.get("theme") is not None:
             theme = metadata["theme"]
-    if theme not in HTML_THEMES:
+    if theme is None:
+        theme = DEFAULT_HTML_THEME
+    if not isinstance(theme, str) or theme not in HTML_THEMES:
         known = ", ".join(sorted(HTML_THEMES))
-        raise ValueError(f"Unsupported theme: {theme!r}. Choose one of: {known}")
+        raise UnsupportedThemeError(f"Unsupported theme: {theme!r}. Choose one of: {known}")
     return theme
 
 
@@ -196,7 +206,7 @@ def render_markdown_html(markdown: str) -> bytes:
 
     :param markdown: Markdown document.
     :returns: The standalone HTML document as UTF-8 bytes.
-    :raises ValueError: if the document names an unsupported `theme`.
+    :raises UnsupportedThemeError: if the document names an unsupported `theme`.
     :raises subprocess.CalledProcessError: if pandoc or a diagram command
         fails.
     """
