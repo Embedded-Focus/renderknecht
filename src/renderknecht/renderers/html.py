@@ -203,7 +203,6 @@ def render_markdown_html(markdown: str) -> bytes:
     theme = resolve_theme(markdown)
     markdown, metadata = prepare_markdown_html(markdown)
     markdown, dark_variants = embed_diagrams_html(markdown, theme)
-    markdown = pandoc.embed_images(markdown)
     markdown = pandoc.append_references(markdown, metadata)
 
     command = determine_pandoc_html_arguments(metadata, theme)

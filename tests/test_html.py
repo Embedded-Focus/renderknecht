@@ -306,6 +306,36 @@ def test_render_markdown_html_runs_the_pipeline_and_wraps_dark_variants() -> Non
     assert "<picture>" in result.decode()
 
 
+def test_render_markdown_html_keeps_upload_urls(tmp_path: Path) -> None:
+    """HedgeDoc upload URLs pass through to pandoc unchanged.
+
+    A browser cannot open the server paths that the PDF path rewrites the
+    URLs into, so the HTML export must not touch them, even when the uploads
+    volume is mounted.
+    """
+    processes: list = []
+
+    class FakeProcess:
+        returncode = 0
+
+        def __init__(self, command: list[str], **kwargs: object) -> None:
+            self.command = command
+            self.input = b""
+            processes.append(self)
+
+        def communicate(self, input: bytes | None = None) -> tuple[bytes, bytes]:
+            self.input = input or b""
+            return b"<html></html>", b""
+
+    with (
+        patch("renderknecht.renderers.pandoc._UPLOADS_DIR", tmp_path),
+        patch("renderknecht.renderers.html.subprocess.Popen", side_effect=FakeProcess),
+    ):
+        html.render_markdown_html("![x](https://doc.example/uploads/a.png)\n")
+
+    assert "https://doc.example/uploads/a.png" in processes[0].input.decode()
+
+
 def test_render_markdown_html_reports_pandoc_failures() -> None:
     class FailingProcess:
         returncode = 1
