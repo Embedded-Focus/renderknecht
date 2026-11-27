@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from io import FileIO
 from pathlib import Path
+from typing import Any
 from zlib import compress
 
 import httpx
@@ -830,25 +831,39 @@ def embed_diagrams(markdown: str, tmp_files: TemporaryFiles) -> str:
     return diagram_fence_pattern().sub(replace, markdown)
 
 
+def load_preamble() -> dict[str, Any]:
+    """Return the preamble metadata, resolved like the PDF path resolves it.
+
+    Priority: PREAMBLE_YAML > RESOURCES_DIR > XDG config > bundled default.
+    A relative `titlepage-logo` in the preamble resolves against the preamble
+    file's directory.
+
+    :returns: The preamble metadata. Empty when no preamble file exists or it
+        parses to None (for example `PREAMBLE_YAML=/dev/null`).
+    """
+    preamble_path = _resolve_resource("PREAMBLE_YAML", "preamble.yaml")
+    if preamble_path:
+        with preamble_path.open(mode="r") as fh:
+            preamble_data: util_yaml.YAMLMetadata = yaml.load(fh, Loader=SafeLoader)
+        if preamble_data and "titlepage-logo" in preamble_data:
+            logo = preamble_data["titlepage-logo"]
+            if not Path(logo).is_absolute():
+                preamble_data["titlepage-logo"] = str(preamble_path.parent / logo)
+    else:
+        preamble_data = yaml.safe_load((_RESOURCES / "preamble.yaml").read_text())
+        if preamble_data and "titlepage-logo" in preamble_data:
+            preamble_data["titlepage-logo"] = str(_resource_path(preamble_data["titlepage-logo"]))
+    return preamble_data or {}
+
+
 def augment_yaml_preamble(hedgedoc_markdown: str) -> tuple[str, util_yaml.YAMLMetadata]:
-    augmented_metadata = {}
+    # The values come from YAML documents and hold strings, lists, and nested
+    # maps. Any keeps the type checker out of the way without a runtime change.
+    augmented_metadata: dict[str, Any] = {}
 
     def replace(match: re.Match) -> str:
         nonlocal augmented_metadata
-        preamble_path = _resolve_resource("PREAMBLE_YAML", "preamble.yaml")
-        if preamble_path:
-            with preamble_path.open(mode="r") as fh:
-                preamble_data: util_yaml.YAMLMetadata = yaml.load(fh, Loader=SafeLoader)
-            if preamble_data and "titlepage-logo" in preamble_data:
-                logo = preamble_data["titlepage-logo"]
-                if not Path(logo).is_absolute():
-                    preamble_data["titlepage-logo"] = str(preamble_path.parent / logo)
-        else:
-            preamble_data = yaml.safe_load((_RESOURCES / "preamble.yaml").read_text())
-            if preamble_data and "titlepage-logo" in preamble_data:
-                preamble_data["titlepage-logo"] = str(_resource_path(preamble_data["titlepage-logo"]))
-        if preamble_data is not None:
-            augmented_metadata = preamble_data
+        augmented_metadata = load_preamble()
 
         authors = load_authors()
 
@@ -882,7 +897,9 @@ def augment_yaml_preamble(hedgedoc_markdown: str) -> tuple[str, util_yaml.YAMLMe
         }
 
         if augmented_metadata and "titlepage-logo" in augmented_metadata:
-            logo = augmented_metadata["titlepage-logo"]
+            # The YAML value is a string in every real preamble. The Any keeps
+            # the type checker from rejecting the Path calls on a malformed one.
+            logo: Any = augmented_metadata["titlepage-logo"]
             if not Path(logo).is_absolute() and not Path(logo).exists():
                 resolved = _resolve_resource("", logo)
                 if resolved:
@@ -952,7 +969,8 @@ def augment_yaml_preamble(hedgedoc_markdown: str) -> tuple[str, util_yaml.YAMLMe
         creator_block = (
             f"```{{=latex}}\n\\AtBeginDocument{{\\hypersetup{{pdfcreator={{{_CREATOR}}}}}}}\n```\n"
         )
-        augmented_metadata.setdefault("header-includes", []).append(creator_block)
+        header_includes: Any = augmented_metadata.setdefault("header-includes", [])
+        header_includes.append(creator_block)
 
         return f"---\n{yaml.dump(augmented_metadata, default_flow_style=False, indent=2)}---"
 
