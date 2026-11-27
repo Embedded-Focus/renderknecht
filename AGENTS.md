@@ -10,9 +10,13 @@ Used (minimum) versions can be found in pyproject.toml.
 ## Layout
 
 - `src/renderknecht/`: main Python package (src layout)
-  - `renderers/`: pandoc-based Markdown → PDF renderer (`pandoc.py` lists the diagram tools in `TOOLS`)
+  - `renderers/`: pandoc-based renderers — `pandoc.py` is the Markdown → PDF
+    renderer (it lists the diagram tools in `TOOLS`), `html.py` is the
+    standalone HTML export
   - `util/`: utilities — YAML handling (`yaml.py`), pandoc argument builder (`pandoc_wrapper.py`)
-  - `resources/`: bundled defaults — `preamble.yaml`, `authors.yaml`, `ieee.csl`, logo PDFs
+  - `resources/`: bundled defaults — `preamble.yaml`, `authors.yaml`, `ieee.csl`, logo PDFs,
+    the HTML template (`html-template.html`), and the vendored
+    `github-markdown*.css` stylesheets with `github-markdown-css-VENDORED.md`
 - `src/renderknecht/podman_wrapper.py`: podman wrapper; exposes the `renderknecht-wrapper` CLI entry point
 - `tests/`: unit tests
 - `Dockerfile.renderknecht`: container image build
@@ -202,6 +206,22 @@ or the identifier `#fig:deploy` for pandoc-crossref. Do not add braces around it
 When your text already starts with `{`, renderknecht passes it through unchanged.
 Pandoc reads one level of braces, so `{ {#fig:x} }` is text and not an attribute. The
 braces stay on the page, and every `@fig:x` prints `??`.
+
+## HTML export
+
+`--format html` renders a standalone HTML5 page through `renderers/html.py`.
+The page is styled with the vendored github-markdown-css files. The renderer
+merges the preamble under the document front matter and drops the LaTeX-only
+keys (`LATEX_ONLY_METADATA_KEYS` in `renderers/html.py`). It turns off pandoc's
+default document CSS with `-M document-css=false`, because that CSS narrows the
+page to 36em.
+
+The HTML export renders Mermaid as SVG, not as PDF. It embeds every diagram as
+a `data:image/svg+xml;base64` URL, so the page works after the container is
+gone. With `theme: system`, it renders each Mermaid diagram twice, once per
+palette, and wraps the two images in a `<picture>` element. The browser picks
+the palette. The README tells the user how to bump the vendored CSS; the exact
+versions, URLs and checksums live in `github-markdown-css-VENDORED.md`.
 
 Mermaid output is a PDF from Chromium, not an SVG from librsvg. Pandoc converts SVG with
 librsvg, and Mermaid SVG does not survive that step. librsvg drops the text inside
