@@ -161,6 +161,12 @@ in README.md and the `ARG` block at the top of `Dockerfile.renderknecht`.
 - apt packages come from one Debian snapshot, not from `unstable`. A mixed apt pool
   is what made texlive configuration fail during the build.
 - Each download is checked against a SHA-256 checksum before it is installed.
+- The build has two stages. The builder stage downloads and installs the tools,
+  and the build tools (wget, unzip, xz-utils, uv, npm) stay there. The runtime
+  stage installs the runtime apt packages and copies only the files that the
+  renders use. `python3` carries the same version in both stages, because the
+  venv from the builder points at `/usr/bin/python3`. When you add a tool to the
+  builder, also add a `COPY --from=builder` line for it to the runtime stage.
 - The document fonts do not come from Debian's `texlive-fonts-extra`, which takes
   1.6 GB. The image takes four TeX packages from the frozen TeX Live 2024 archive,
   the release that Debian trixie ships: `sourcesanspro`, `sourcecodepro`, and

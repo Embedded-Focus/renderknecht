@@ -1,12 +1,25 @@
 # Debian 13 (trixie), pinned by image digest so the base cannot drift.
 # See https://hub.docker.com/_/debian for the tag that digest belongs to.
-FROM debian:trixie-slim@sha256:89c1ea91e897f0fe0a3731595330bc45b8bdef4047464a07116f891a94054b31
+FROM debian:trixie-slim@sha256:89c1ea91e897f0fe0a3731595330bc45b8bdef4047464a07116f891a94054b31 AS base
 
-LABEL org.opencontainers.image.authors="Rainer Poisel <rainer@honeytreelabs.com>"
-
-# Versions and checksums. Bump one at a time, then run a few renders and make sure
-# that the PDF output still looks right.
 ARG SNAPSHOT_DATE=20261020T213255Z
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Every apt package comes from one Debian snapshot, so a rebuild sees the same
+# versions. Snapshot dates expire, hence Check-Valid-Until is off. Security
+# updates enter the image when you change SNAPSHOT_DATE, because the security
+# pocket is not part of this line.
+RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${SNAPSHOT_DATE}" \
+        > /etc/apt/sources.list \
+    && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot
+
+# The builder stage downloads and installs the tools. Its download and unpack
+# tools (wget, unzip, xz-utils), uv and npm stay in this stage. The
+# runtime stage below copies only the files that the renders use.
+FROM base AS builder
+
+# Versions and checksums of the downloads. Bump one at a time, then run a few
+# renders and make sure that the PDF output still looks right.
 ARG UV_VERSION=0.13.6
 ARG UV_SHA256=f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645
 ARG PANDOC_VERSION=3.12.1
@@ -33,78 +46,20 @@ ARG SOURCECODEPRO_SHA256=1ec9052d3e9664439eec2449dbe3671e076eab45ceeae2deebfff16
 ARG LY1_SHA256=8ed0ce5583601e3d0aa1d53f689553196882951fb7296959957b49fa26637879
 ARG MWEIGHTS_SHA256=532c2904fca77f8001f10ad7484bc4b09693d19912febc3faa8d201afcafe47e
 
-ENV DEBIAN_FRONTEND=noninteractive
 # The Python interpreter comes from Debian. uv must not download another one.
 ENV UV_PYTHON_DOWNLOADS=never
 
-# Every apt package comes from one Debian snapshot, so a rebuild sees the same
-# versions. Snapshot dates expire, hence Check-Valid-Until is off. Security
-# updates enter the image when you change SNAPSHOT_DATE, because the security
-# pocket is not part of this line.
-#
-# Packages that decide what the PDF looks like carry a version suffix. If apt
-# cannot find such a version, the build stops. Otherwise the build silently uses a
-# different toolchain. The packages without a suffix only need to exist, so they
-# carry no version.
-#
-# The names that start with lib and carry no version are libraries. The Chrome
-# headless shell needs them to start. The list comes from ldd on that binary. Node.js
-# needs libstdc++6, which is in that group too.
-#
-# apt installs no Recommends. They pulled in a Java runtime, Mesa drivers and
-# other packages that no render uses. The renders do use three packages that
-# came through Recommends before, so the list names them: fonts-urw-base35 for
-# the Times labels of GraphViz, lmodern for Eisvogel under pdfLaTeX, and
-# texlive-plain-generic for texfonts.map. puppeteer needs unzip to unpack Chrome.
-#
-# The PDF runs through XeTeX, which reads every Unicode character natively.
-# pdfLaTeX would stop on characters such as e⁻ (U+207B) that no mapping table
-# covers. texlive-xetex brings the engine, and texlive-latex-extra (a hard
-# dependency of it) brings fontspec and unicode-math. unicode-math needs an
-# OpenType math font; Debian puts latinmodern-math.otf in fonts-lmodern. The
-# font packages of the document (sourcesanspro, sourcecodepro) do not come
-# from apt. The next step installs them.
-RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${SNAPSHOT_DATE}" \
-        > /etc/apt/sources.list \
-    && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot \
-    && apt-get update \
+# python3 carries the same version as in the runtime stage, because the venv
+# that uv builds here points at /usr/bin/python3. Node.js needs libatomic1
+# and libstdc++6, and puppeteer needs unzip to unpack Chrome.
+RUN apt-get update \
     && apt-get install -yy --no-install-recommends \
         ca-certificates \
-        fontconfig \
-        fonts-lmodern=2.005-1 \
-        fonts-liberation \
-        fonts-urw-base35=20200910-8 \
-        graphviz=2.42.4-3 \
-        libasound2t64 \
-        libatk-bridge2.0-0t64 \
-        libatk1.0-0t64 \
-        libatspi2.0-0t64 \
-        libdbus-1-3 \
-        libgbm1 \
-        libglib2.0-0 \
-        librsvg2-bin=2.60.0+dfsg-1 \
-        libnspr4 \
-        libnss3 \
+        libatomic1 \
         libstdc++6 \
-        libudev1 \
-        libx11-6 \
-        libxcomposite1 \
-        libxcb1 \
-        libxdamage1 \
-        libxext6 \
-        libxfixes3 \
-        libxkbcommon0 \
-        libxrandr2 \
-        lmodern=2.005-1 \
         python3=3.13.5-1 \
-        texlive-lang-german=2024.20250309-1 \
-        texlive-latex-base=2024.20250309-1 \
-        texlive-pictures=2024.20250309-1 \
-        texlive-plain-generic=2024.20250309-2 \
-        texlive-science=2024.20250309-2 \
-        texlive-xetex=2024.20250309-1 \
-        wget \
         unzip \
+        wget \
         xz-utils \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -113,35 +68,22 @@ RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${S
 # for hundreds of font families. The renders read four TeX packages from it:
 # sourcesanspro and sourcecodepro (the text and code fonts), and ly1 and
 # mweights, which those two load. This step takes the four packages from the
-# frozen TeX Live 2024 archive and puts them into the local TeX tree,
-# /usr/local/share/texmf. The checksums match the containerchecksum lines of
-# the archive's texlive.tlpdb. TeX Live enables the two font maps of the font
-# packages for pdfLaTeX, so updmap-sys does the same. ly1 ships maps too, but
-# TeX Live does not enable them.
+# frozen TeX Live 2024 archive and unpacks them into /opt/texmf-local. The
+# checksums match the containerchecksum lines of the archive's texlive.tlpdb.
+# The runtime stage copies the tree into the local TeX tree,
+# /usr/local/share/texmf, and registers it there, because the TeX tools live
+# in that stage.
 RUN set -e; \
+    mkdir -p /opt/texmf-local; \
     for pkg in "sourcesanspro ${SOURCESANSPRO_SHA256}" "sourcecodepro ${SOURCECODEPRO_SHA256}" \
                "ly1 ${LY1_SHA256}" "mweights ${MWEIGHTS_SHA256}"; do \
         set -- $pkg; \
         wget -q -O "/tmp/$1.tar.xz" "${TEXLIVE_ARCHIVE}/$1.tar.xz"; \
         echo "$2  /tmp/$1.tar.xz" | sha256sum --check; \
-        tar xJf "/tmp/$1.tar.xz" -C /usr/local/share/texmf; \
+        tar xJf "/tmp/$1.tar.xz" -C /opt/texmf-local; \
         rm "/tmp/$1.tar.xz"; \
     done; \
-    rm -rf /usr/local/share/texmf/tlpkg; \
-    mktexlsr /usr/local/share/texmf; \
-    updmap-sys --enable Map=SourceSansPro.map --enable Map=SourceCodePro.map
-
-# XeTeX finds a font family through fontconfig, and fontconfig does not scan
-# the texlive tree. Link the Adobe OpenType fonts of the local TeX tree into
-# the fontconfig path, so fontspec can find "Source Sans Pro" by name and the
-# render does not stop with "The font \"Source Sans Pro\" cannot be found".
-# fc-match always answers with some font, so the two tests compare the family
-# name. They stop the build when one of the fonts is missing.
-RUN mkdir -p /usr/local/share/fonts \
-    && ln -s /usr/local/share/texmf/fonts/opentype/adobe /usr/local/share/fonts/texmf-adobe \
-    && fc-cache -f > /dev/null \
-    && test "$(fc-match -f '%{family[0]}' 'Source Sans Pro')" = 'Source Sans Pro' \
-    && test "$(fc-match -f '%{family[0]}' 'Source Code Pro')" = 'Source Code Pro'
+    rm -rf /opt/texmf-local/tlpkg
 
 # uv installs and runs the Python project.
 RUN wget -q -O /tmp/uv.tar.gz \
@@ -217,6 +159,135 @@ RUN PUPPETEER_SKIP_DOWNLOAD=1 npm install --global --no-audit --no-fund \
     && mmdc --version \
     && npm cache clean --force
 
+ARG PANDOC_DIR=/.pandoc
+ARG TEMPLATES_DIR=${PANDOC_DIR}/templates
+
+RUN mkdir -p ${TEMPLATES_DIR} \
+    && ln -s ${PANDOC_DIR} /root/.pandoc
+
+# CSL styles can be found in this repo: https://github.com/citation-style-language/styles
+RUN wget -q -O /tmp/eisvogel.tar.gz \
+        "https://github.com/Wandmalfarbe/pandoc-latex-template/releases/download/v${EISVOGEL_VERSION}/Eisvogel-${EISVOGEL_VERSION}.tar.gz" \
+    && echo "${EISVOGEL_SHA256}  /tmp/eisvogel.tar.gz" | sha256sum --check \
+    && tar xzf /tmp/eisvogel.tar.gz --strip-components=1 -C ${TEMPLATES_DIR} Eisvogel-${EISVOGEL_VERSION}/eisvogel.latex \
+    && rm /tmp/eisvogel.tar.gz
+
+# The image gets the package and its resources, not the tests. Serve mode uses the
+# Flask built-in webserver, which is good enough for this use.
+
+COPY ./pyproject.toml ./uv.lock ./README.md ${PANDOC_DIR}/
+COPY ./src/renderknecht/ ${PANDOC_DIR}/src/renderknecht/
+
+WORKDIR ${PANDOC_DIR}
+
+# --locked stops the build when uv.lock does not match pyproject.toml. --no-dev
+# leaves out the test and lint tools, and --no-cache keeps uv's download cache
+# out of the image.
+RUN uv sync --locked --no-dev --no-cache
+
+FROM base AS runtime
+
+LABEL org.opencontainers.image.authors="Rainer Poisel <rainer@honeytreelabs.com>"
+
+# Packages that decide what the PDF looks like carry a version suffix. If apt
+# cannot find such a version, the build stops. Otherwise the build silently uses a
+# different toolchain. The packages without a suffix only need to exist, so they
+# carry no version.
+#
+# The names that start with lib and carry no version are libraries. The Chrome
+# headless shell needs them to start. The list comes from ldd on that binary. Node.js
+# needs libatomic1 and libstdc++6, which are in that group too.
+#
+# apt installs no Recommends. They pulled in a Java runtime, Mesa drivers and
+# other packages that no render uses. The renders do use three packages that
+# came through Recommends before, so the list names them: fonts-urw-base35 for
+# the Times labels of GraphViz, lmodern for Eisvogel under pdfLaTeX, and
+# texlive-plain-generic for texfonts.map.
+#
+# The PDF runs through XeTeX, which reads every Unicode character natively.
+# pdfLaTeX would stop on characters such as e⁻ (U+207B) that no mapping table
+# covers. texlive-xetex brings the engine, and texlive-latex-extra (a hard
+# dependency of it) brings fontspec and unicode-math. unicode-math needs an
+# OpenType math font; Debian puts latinmodern-math.otf in fonts-lmodern. The
+# font packages of the document (sourcesanspro, sourcecodepro) do not come
+# from apt. The builder downloads them, and the next step installs them.
+RUN apt-get update \
+    && apt-get install -yy --no-install-recommends \
+        ca-certificates \
+        fontconfig \
+        fonts-lmodern=2.005-1 \
+        fonts-liberation \
+        fonts-urw-base35=20200910-8 \
+        graphviz=2.42.4-3 \
+        libasound2t64 \
+        libatk-bridge2.0-0t64 \
+        libatk1.0-0t64 \
+        libatomic1 \
+        libatspi2.0-0t64 \
+        libdbus-1-3 \
+        libgbm1 \
+        libglib2.0-0 \
+        librsvg2-bin=2.60.0+dfsg-1 \
+        libnspr4 \
+        libnss3 \
+        libstdc++6 \
+        libudev1 \
+        libx11-6 \
+        libxcomposite1 \
+        libxcb1 \
+        libxdamage1 \
+        libxext6 \
+        libxfixes3 \
+        libxkbcommon0 \
+        libxrandr2 \
+        lmodern=2.005-1 \
+        python3=3.13.5-1 \
+        texlive-lang-german=2024.20250309-1 \
+        texlive-latex-base=2024.20250309-1 \
+        texlive-pictures=2024.20250309-1 \
+        texlive-plain-generic=2024.20250309-2 \
+        texlive-science=2024.20250309-2 \
+        texlive-xetex=2024.20250309-1 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# The four TeX packages from the builder go into the local TeX tree. TeX Live
+# enables the two font maps of the font packages for pdfLaTeX, so updmap-sys
+# does the same. ly1 ships maps too, but TeX Live does not enable them.
+COPY --from=builder /opt/texmf-local/ /usr/local/share/texmf/
+RUN mktexlsr /usr/local/share/texmf \
+    && updmap-sys --enable Map=SourceSansPro.map --enable Map=SourceCodePro.map
+
+# XeTeX finds a font family through fontconfig, and fontconfig does not scan
+# the texlive tree. Link the Adobe OpenType fonts of the local TeX tree into
+# the fontconfig path, so fontspec can find "Source Sans Pro" by name and the
+# render does not stop with "The font \"Source Sans Pro\" cannot be found".
+# fc-match always answers with some font, so the two tests compare the family
+# name. They stop the build when one of the fonts is missing.
+RUN mkdir -p /usr/local/share/fonts \
+    && ln -s /usr/local/share/texmf/fonts/opentype/adobe /usr/local/share/fonts/texmf-adobe \
+    && fc-cache -f > /dev/null \
+    && test "$(fc-match -f '%{family[0]}' 'Source Sans Pro')" = 'Source Sans Pro' \
+    && test "$(fc-match -f '%{family[0]}' 'Source Code Pro')" = 'Source Code Pro'
+
+# pandoc, pandoc-crossref and Node.js from the builder. The runtime needs only
+# the node binary, not npm. pandoc runs as pandoc-lua and
+# pandoc-server through links to the same binary.
+COPY --from=builder /usr/local/bin/pandoc /usr/local/bin/pandoc-crossref /usr/local/bin/node /usr/local/bin/
+RUN ln -s pandoc /usr/local/bin/pandoc-lua \
+    && ln -s pandoc /usr/local/bin/pandoc-server
+
+# mermaid-cli, the pinned mermaid next to it, and the Chrome headless shell.
+# Node finds mermaid from mermaid-cli by walking up the folders, so mmdc still
+# loads the pinned copy. The check below makes sure of it.
+COPY --from=builder /usr/local/lib/node_modules/@mermaid-js/ /usr/local/lib/node_modules/@mermaid-js/
+COPY --from=builder /usr/local/lib/node_modules/mermaid/ /usr/local/lib/node_modules/mermaid/
+COPY --from=builder /root/.cache/puppeteer/ /root/.cache/puppeteer/
+RUN ln -s ../lib/node_modules/@mermaid-js/mermaid-cli/src/cli.js /usr/local/bin/mmdc \
+    && node --eval \
+        "const p = require.resolve('mermaid', {paths: ['/usr/local/lib/node_modules/@mermaid-js/mermaid-cli']}); if (!p.startsWith('/usr/local/lib/node_modules/mermaid/')) { console.error(p); process.exit(1) }" \
+    && mmdc --version
+
 # Chromium must run without its sandbox, because it runs as root in the container.
 RUN mkdir -p /etc/renderknecht \
     && printf '{"args": ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]}\n' \
@@ -232,33 +303,15 @@ RUN printf 'graph TD\n  A-->B\n' > /tmp/mermaid-smoke.mmd \
     && test -s /tmp/mermaid-smoke.pdf && rm -f /tmp/mermaid-smoke.mmd /tmp/mermaid-smoke.pdf
 
 ARG PANDOC_DIR=/.pandoc
-ARG TEMPLATES_DIR=${PANDOC_DIR}/templates
 
-RUN mkdir -p ${TEMPLATES_DIR} \
-    && ln -s ${PANDOC_DIR} /root/.pandoc
-
-# CSL styles can be found in this repo: https://github.com/citation-style-language/styles
-RUN wget -q -O /tmp/eisvogel.tar.gz \
-        "https://github.com/Wandmalfarbe/pandoc-latex-template/releases/download/v${EISVOGEL_VERSION}/Eisvogel-${EISVOGEL_VERSION}.tar.gz" \
-    && echo "${EISVOGEL_SHA256}  /tmp/eisvogel.tar.gz" | sha256sum --check \
-    && tar xzf /tmp/eisvogel.tar.gz --strip-components=1 -C ${TEMPLATES_DIR} Eisvogel-${EISVOGEL_VERSION}/eisvogel.latex \
-    && rm /tmp/eisvogel.tar.gz
+# The template, the project and its venv.
+COPY --from=builder ${PANDOC_DIR}/ ${PANDOC_DIR}/
+RUN ln -s ${PANDOC_DIR} /root/.pandoc
 
 ARG GIT_HASH=unknown
 ENV RENDERKNECHT_GIT_HASH=$GIT_HASH
 
-# The image gets the package and its resources, not the tests. Serve mode uses the
-# Flask built-in webserver, which is good enough for this use.
-
-COPY ./pyproject.toml ./uv.lock ./README.md ${PANDOC_DIR}/
-COPY ./src/renderknecht/ ${PANDOC_DIR}/src/renderknecht/
-
 WORKDIR ${PANDOC_DIR}
-
-# --locked stops the build when uv.lock does not match pyproject.toml. --no-dev
-# leaves out the test and lint tools, and --no-cache keeps uv's download cache
-# out of the image.
-RUN uv sync --locked --no-dev --no-cache
 
 ENV PATH=${PANDOC_DIR}/.venv/bin:${PATH}
 
