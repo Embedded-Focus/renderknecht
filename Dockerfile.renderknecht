@@ -1,6 +1,6 @@
 # Debian 13 (trixie), pinned by image digest so the base cannot drift.
 # See https://hub.docker.com/_/debian for the tag that digest belongs to.
-FROM debian:trixie-slim@sha256:89c1ea91e897f0fe0a3731595330bc45b8bdef4047464a07116f891a94054b31 AS base
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 
 ARG SNAPSHOT_DATE=20261020T213255Z
 ENV DEBIAN_FRONTEND=noninteractive
