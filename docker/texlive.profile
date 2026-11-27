@@ -1,0 +1,16 @@
+selected_scheme scheme-infraonly
+TEXDIR /opt/texlive
+TEXMFLOCAL /opt/texlive/texmf-local
+TEXMFSYSVAR /opt/texlive/texmf-var
+TEXMFSYSCONFIG /opt/texlive/texmf-config
+TEXMFHOME ~/texmf
+TEXMFVAR ~/.texlive/texmf-var
+TEXMFCONFIG ~/.texlive/texmf-config
+binary_x86_64-linux 1
+instopt_adjustpath 0
+instopt_adjustrepo 0
+instopt_letter 0
+tlpdbopt_autobackup 0
+tlpdbopt_install_docfiles 0
+tlpdbopt_install_srcfiles 0
+tlpdbopt_create_formats 1

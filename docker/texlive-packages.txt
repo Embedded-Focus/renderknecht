@@ -1,0 +1,119 @@
+# TeX Live packages in the image. The build installs these packages and
+# everything they depend on from the TeX Live 2024 archive. A LaTeX package
+# that is not here (or in a dependency) is missing in the image, and a render
+# that loads it stops with "File 'x.sty' not found". To add one, find its TeX
+# Live name (https://ctan.org/pkg/<name>, "Contained in"), add a line, and
+# rebuild.
+
+# Engines, formats and the LaTeX base.
+collection-basic
+collection-latex
+xetex
+hyphen-german
+
+# Fonts of the document. lm-math holds latinmodern-math.otf, the math font of
+# unicode-math under XeTeX. ly1 and mweights are loaded by the two Source
+# fonts.
+lm
+lm-math
+ly1
+mweights
+sourcecodepro
+sourcesanspro
+
+# Packages that the default renders read: the Eisvogel template, the bundled
+# preamble and the driver includes. The list comes from the -recorder output
+# of the test renders.
+adjustbox
+amsfonts
+amsmath
+atbegshi
+atveryend
+auxhook
+babel
+babel-german
+bigintcalc
+bitset
+bookmark
+booktabs
+caption
+cm
+collectbox
+colortbl
+csquotes
+ec
+environ
+epstopdf-pkg
+etexcmds
+etoolbox
+float
+fontname
+fontspec
+footmisc
+footnotebackref
+footnotehyper
+geometry
+gettitlestring
+graphics
+graphics-cfg
+graphics-def
+grfext
+hycolor
+hyperref
+ifoddpage
+iftex
+infwarerr
+intcalc
+koma-script
+kpathsea
+kvdefinekeys
+kvoptions
+kvsetkeys
+l3backend
+l3kernel
+l3packages
+latex
+latexconfig
+letltxmacro
+listings
+ltxcmds
+mdframed
+microtype
+mptopdf
+needspace
+newunicodechar
+pagecolor
+pdfescape
+pdflscape
+pdftexcmds
+pgf
+refcount
+rerunfilecheck
+setspace
+stringenc
+svg
+tcolorbox
+titling
+tools
+transparent
+trimspaces
+unicode-math
+uniquecounter
+upquote
+url
+varwidth
+xcolor
+xkeyval
+xurl
+zapfding
+zref
+
+# Packages that Eisvogel and pandoc load for some document features. The
+# feature document (docker/smoke-features.md) turns each of them on.
+background
+cancel
+draftwatermark
+everypage
+fancyvrb
+multirow
+soul

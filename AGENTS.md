@@ -167,14 +167,19 @@ in README.md and the `ARG` block at the top of `Dockerfile.renderknecht`.
   renders use. `python3` carries the same version in both stages, because the
   venv from the builder points at `/usr/bin/python3`. When you add a tool to the
   builder, also add a `COPY --from=builder` line for it to the runtime stage.
-- The document fonts do not come from Debian's `texlive-fonts-extra`, which takes
-  1.6 GB. The image takes four TeX packages from the frozen TeX Live 2024 archive,
-  the release that Debian trixie ships: `sourcesanspro`, `sourcecodepro`, and
-  `ly1` and `mweights`, which those two load. The pinned SHA-256 values come from
-  packages that matched the `containerchecksum` (SHA-512) lines of the archive's
-  `texlive.tlpdb`. The build installs them into `/usr/local/share/texmf` and
-  enables the two font maps for pdfLaTeX. Two `fc-match` tests stop the build
-  when fontconfig does not find Source Sans Pro or Source Code Pro.
+- TeX Live comes from the frozen upstream archive of TeX Live 2024, the release
+  that Debian trixie ships, and not from apt. The build pins the SHA-256 of the
+  installer and of the package database (`texlive.tlpdb`). The TeX Live key
+  inside the 2024 installer has expired, so the installer prints "(not
+  verified)" and installs anyway; the build does not rely on the installer's
+  GPG check. Instead, it resolves every package that
+  `docker/texlive-packages.txt` names through the pinned database, downloads
+  each package archive, and checks it against the SHA-512 that the database
+  holds. `install-tl` and `tlmgr` install from that checked local repository
+  and verify each archive once more. A document that loads a LaTeX package
+  outside that list stops with `File 'x.sty' not found`; see "Adding a LaTeX
+  package" below. The image build renders `docker/smoke-features.md` with both
+  engines, so a package that falls off the list stops the build.
 - `uv sync --locked` fails the build when `uv.lock` is stale.
 - The build renders one small PDF at the end through `render_markdown`. That test covers
   preamble.yaml, the pandoc filters and the template. If that render fails, the build
@@ -195,6 +200,17 @@ so nothing pins the Chrome version of its own.
 Mermaid runs through the Chrome headless shell, not the full browser. `fontconfig` and
 `fonts-liberation` are in the image, because Chrome draws no text when it finds no
 font on the system.
+
+### Adding a LaTeX package
+
+The image carries a short list of TeX Live packages
+(`docker/texlive-packages.txt`). A document that loads a package outside that
+list stops with `File 'x.sty' not found`. To add one, find its TeX Live name on
+CTAN ("Contained in" on the package page), add a line to
+`docker/texlive-packages.txt`, and rebuild. Render a document that uses the
+package with both engines, and compare the PDFs. When the package belongs to an
+Eisvogel option, extend `docker/smoke-features.md` so the build keeps checking
+it.
 
 ## Diagram rendering
 
@@ -280,17 +296,14 @@ versions, URLs and checksums live in `github-markdown-css-VENDORED.md`.
   document front-matter `header-includes` from replacing the preamble entries.
   A wrong font does not fail the build, so look at a rendered PDF after you change
   the template or the Debian snapshot.
-- The image installs apt packages without Recommends. The default preamble needs
-  `tcolorbox`, so the image needs `texlive-latex-extra`. That package comes in as a
-  hard dependency of `texlive-xetex`, not by name. Recommends brought in three
-  packages that the renders use, so the list names them now: `fonts-urw-base35`
-  (Nimbus Roman, which fontconfig picks for the Times labels of GraphViz),
-  `lmodern` (Eisvogel loads `lmodern.sty` under pdfLaTeX), and
-  `texlive-plain-generic` (`texfonts.map`, which pdfLaTeX reads). The build also
-  names `unzip`, because puppeteer unpacks the Chrome download with it. The
-  renders in the image build find a missing TeX package. A missing font does
-  not fail them, so compare the fonts of a rendered PDF after you change the
-  list.
+- The image installs apt packages without Recommends. The only render-relevant
+  package that Recommends used to bring in is `fonts-urw-base35` (Nimbus Roman,
+  which fontconfig picks for the Times labels of GraphViz), so the list names
+  it. The build also names `unzip` in the builder, because puppeteer unpacks
+  the Chrome download with it. TeX Live comes from the upstream archive, so a
+  missing TeX package is fixed by a line in `docker/texlive-packages.txt`.
+  A missing font does not fail the renders, so compare the fonts of a rendered
+  PDF after you change the list.
 - The PDF runs through XeTeX by default (`--pdf-engine xelatex` in
   `util/pandoc_wrapper.py`). XeTeX reads every Unicode character natively, so a
   document with `e⁻` or `H₂O` renders instead of dying with "not set up for use
@@ -299,16 +312,17 @@ versions, URLs and checksums live in `github-markdown-css-VENDORED.md`.
   - The driver sets `mainfont: Source Sans Pro` when the document does not.
     Eisvogel would otherwise load the `sourcesans` package as its XeTeX
     default, and Debian trixie ships the older `sourcesanspro` name only.
-  - The image links the OpenType fonts of the local TeX tree
-    (`/usr/local/share/texmf`) into the fontconfig path
-    (`/usr/local/share/fonts/`). XeTeX finds font families
-    through fontconfig, and fontconfig does not scan the texlive tree.
+  - The image links the OpenType fonts of the TeX Live tree in `/opt/texlive`
+    into the fontconfig path (`/usr/local/share/fonts/`). XeTeX finds font
+    families through fontconfig, and fontconfig does not scan the texlive
+    tree.
   - The driver maps the one character the main font lacks, the subscript n,
     through `UNICODE_CHAR_XETEX_INCLUDE` in `renderers/pandoc.py`. Source
     Sans Pro carries the rest of the superscript and subscript family, and
     its own glyphs look better than what `\textsuperscript` fakes.
-  The image needs `texlive-xetex` for the engine, and `fonts-lmodern` for
-  `latinmodern-math.otf`, which `unicode-math` loads as its default math font.
+  The TeX Live package `xetex` brings the engine, and the TeX Live package
+  `lm-math` brings `latinmodern-math.otf`, which `unicode-math` loads as its
+  default math font.
   `PDF_ENGINE=pdflatex` opts a render back into pdfLaTeX; the driver then adds
   the full superscript and subscript mapping block
   (`UNICODE_CHAR_INCLUDE`). A preamble or document that loads `newunicodechar`
