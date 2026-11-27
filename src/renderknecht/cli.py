@@ -38,7 +38,7 @@ def main() -> None:
     except FileNotFoundError as e:
         logging.error(f"Missing external tool: {e}")
         sys.exit(1)
-    except ValueError as e:
+    except html.UnsupportedThemeError as e:
         logging.error(str(e))
         sys.exit(1)
 

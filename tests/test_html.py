@@ -50,6 +50,19 @@ def test_resolve_theme_reads_front_matter_key(theme: str) -> None:
     assert html.resolve_theme(f"---\ntheme: {theme}\n---\n# Hello\n") == theme
 
 
+def test_resolve_theme_rejects_non_string_theme() -> None:
+    """A theme value that is not a string must fail the render."""
+    for value in ("[dark]", "1"):
+        with pytest.raises(html.UnsupportedThemeError, match="Unsupported theme"):
+            html.resolve_theme(f"---\ntheme: {value}\n---\n# Hello\n")
+
+
+def test_resolve_theme_treats_null_as_default() -> None:
+    """A missing key and an explicit null both mean the default theme."""
+    assert html.resolve_theme("# Hello\n") == "system"
+    assert html.resolve_theme("---\ntheme: null\n---\n# Hello\n") == "system"
+
+
 def test_resolve_theme_rejects_unknown_theme() -> None:
     with pytest.raises(ValueError, match="banana"):
         html.resolve_theme("---\ntheme: banana\n---\n# Hello\n")
