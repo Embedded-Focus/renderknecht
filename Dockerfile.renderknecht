@@ -234,16 +234,19 @@ RUN printf -- '---\npandoc-options: [crossref]\n---\n\n# One {#sec:one}\n\nA for
 # One HTML render at build time through the same code path that a real document
 # uses. The test reads the HTML template and the vendored github-markdown-css
 # files and inlines the stylesheet. The front matter picks the system theme, so
-# the combined stylesheet and both Mermaid palettes are named. The document has
-# no title, so the page falls back to "Untitled document". If the render fails,
-# the build stops. See renderers/html.py and util/pandoc_wrapper.py.
-RUN printf -- '---\ntheme: system\n---\n\n# One\n\nA paragraph with a [link](https://example.com) and `code`.\n' \
+# the render runs mmdc twice, once per Mermaid palette. The diagram must leave
+# the renderer as a picture with both variants. The document has no title, so
+# the page falls back to "Untitled document". If the render fails, the build
+# stops. See renderers/html.py and util/pandoc_wrapper.py.
+RUN printf -- '---\ntheme: system\n---\n\n# One\n\nA paragraph with a [link](https://example.com) and `code`.\n\n```mermaid\ngraph TD\n  A-->B\n```\n' \
         > /tmp/smoke.md \
     && python -c "from pathlib import Path; from renderknecht.renderers import html; Path('/tmp/smoke.html').write_bytes(html.render_markdown_html(Path('/tmp/smoke.md').read_text()))" \
     && grep -q '<!DOCTYPE html>' /tmp/smoke.html \
     && grep -q 'class="markdown-body"' /tmp/smoke.html \
     && grep -q -- '--bgColor-default' /tmp/smoke.html \
     && grep -q '<title>Untitled document</title>' /tmp/smoke.html \
+    && grep -q '<picture>' /tmp/smoke.html \
+    && grep -q 'prefers-color-scheme: dark' /tmp/smoke.html \
     && rm -f /tmp/smoke.md /tmp/smoke.html
 
 COPY entrypoint.sh /usr/local/bin/entrypoint
