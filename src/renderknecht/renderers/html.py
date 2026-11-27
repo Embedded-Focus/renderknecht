@@ -11,7 +11,6 @@ survives the end of the process that produced it and renders offline.
 import base64
 import re
 import subprocess
-from io import FileIO
 
 import yaml
 from yaml import SafeLoader
@@ -188,17 +187,14 @@ def embed_dark_variants(html: str, dark_variants: dict[str, str]) -> str:
     return html
 
 
-def render_markdown_html(markdown: str, tmp_files: list[FileIO] | None = None) -> bytes:
+def render_markdown_html(markdown: str) -> bytes:
     """Render a Markdown document to standalone HTML.
 
     Runs the same pipeline stages as the PDF path where they apply: front
-    matter cleanup, diagram embedding, HedgeDoc upload rewriting and the
-    bibliography heading. The diagrams leave as data URLs, so nothing here
-    collects temporary files; the `tmp_files` parameter exists only to keep
-    the call sites symmetric with :func:`pandoc.render_markdown`.
+    matter cleanup, diagram embedding and the bibliography heading. The
+    diagrams leave as data URLs, so nothing here collects temporary files.
 
     :param markdown: Markdown document.
-    :param tmp_files: Unused; accepted for call-site symmetry.
     :returns: The standalone HTML document as UTF-8 bytes.
     :raises ValueError: if the document names an unsupported `theme`.
     :raises subprocess.CalledProcessError: if pandoc or a diagram command
