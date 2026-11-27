@@ -207,6 +207,26 @@ When your text already starts with `{`, renderknecht passes it through unchanged
 Pandoc reads one level of braces, so `{ {#fig:x} }` is text and not an attribute. The
 braces stay on the page, and every `@fig:x` prints `??`.
 
+In the PDF path, Mermaid output is a PDF from Chromium, not an SVG from librsvg.
+Pandoc converts SVG with librsvg, and Mermaid SVG does not survive that step.
+librsvg drops the text inside `<foreignObject>` elements, which carry Mermaid
+labels by default. librsvg drops text inside a group that holds a CSS `filter:`
+or `opacity:` declaration.
+
+librsvg also drops the spaces between the per-word `<tspan>` elements that Mermaid
+writes. The PDF from `mmdc -o out.pdf` matches what a browser shows for every diagram
+type.
+
+- `MERMAID_ARGS` passes extra arguments to `mmdc`. The image ships
+  `/etc/renderknecht/puppeteer.json`, which sets `--no-sandbox`, because Chromium
+  runs as root inside the container.
+- mermaid-cli 12.0.0 is the newest CLI release. It asks for `mermaid ^12.0.0`, so the
+  image installs mermaid 12.2.0 next to it. A test makes sure that `mmdc` loads that
+  copy. If npm puts another copy in a nested folder, the build stops. `mmdc` loads
+  that copy instead of the pinned one.
+- The image build renders one diagram with `mmdc`. If `mmdc` cannot render it, the build
+  stops. A broken browser otherwise fails on the first real document.
+
 ## HTML export
 
 `--format html` renders a standalone HTML5 page through `renderers/html.py`.
@@ -222,25 +242,6 @@ gone. With `theme: system`, it renders each Mermaid diagram twice, once per
 palette, and wraps the two images in a `<picture>` element. The browser picks
 the palette. The README tells the user how to bump the vendored CSS; the exact
 versions, URLs and checksums live in `github-markdown-css-VENDORED.md`.
-
-Mermaid output is a PDF from Chromium, not an SVG from librsvg. Pandoc converts SVG with
-librsvg, and Mermaid SVG does not survive that step. librsvg drops the text inside
-`<foreignObject>` elements, which carry Mermaid labels by default. librsvg drops text
-inside a group that holds a CSS `filter:` or `opacity:` declaration.
-
-librsvg also drops the spaces between the per-word `<tspan>` elements that Mermaid
-writes. The PDF from `mmdc -o out.pdf` matches what a browser shows for every diagram
-type.
-
-- `MERMAID_ARGS` passes extra arguments to `mmdc`. The image ships
-  `/etc/renderknecht/puppeteer.json`, which sets `--no-sandbox`, because Chromium
-  runs as root inside the container.
-- mermaid-cli 12.0.0 is the newest CLI release. It asks for `mermaid ^12.0.0`, so the
-  image installs mermaid 12.2.0 next to it. A test makes sure that `mmdc` loads that
-  copy. If npm puts another copy in a nested folder, the build stops. `mmdc` loads
-  that copy instead of the pinned one.
-- The image build renders one diagram with `mmdc`. If `mmdc` cannot render it, the build
-  stops. A broken browser otherwise fails on the first real document.
 
 ## Testing Patterns
 
