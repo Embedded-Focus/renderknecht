@@ -25,6 +25,13 @@ ARG NODE_SHA256=6170b2d474e1c626f43cff3adc118df9fe3b573258a4fc3d850c8dbc6b079bbd
 # build installs mermaid 12.2.0 as well. A test makes sure that mmdc loads that copy.
 ARG MERMAID_CLI_VERSION=12.0.0
 ARG MERMAID_VERSION=12.2.0
+# Four TeX packages come from the frozen archive of TeX Live 2024, the release
+# that Debian trixie ships, instead of the 1.6 GB texlive-fonts-extra package.
+ARG TEXLIVE_ARCHIVE=https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2024/tlnet-final/archive
+ARG SOURCESANSPRO_SHA256=1c9558be99163e277388d76c8017495e267e87f51b7749b2bb43827b77aadbde
+ARG SOURCECODEPRO_SHA256=1ec9052d3e9664439eec2449dbe3671e076eab45ceeae2deebfff16dde854c26
+ARG LY1_SHA256=8ed0ce5583601e3d0aa1d53f689553196882951fb7296959957b49fa26637879
+ARG MWEIGHTS_SHA256=532c2904fca77f8001f10ad7484bc4b09693d19912febc3faa8d201afcafe47e
 
 ENV DEBIAN_FRONTEND=noninteractive
 # The Python interpreter comes from Debian. uv must not download another one.
@@ -55,9 +62,8 @@ ENV UV_PYTHON_DOWNLOADS=never
 # covers. texlive-xetex brings the engine, and texlive-latex-extra (a hard
 # dependency of it) brings fontspec and unicode-math. unicode-math needs an
 # OpenType math font; Debian puts latinmodern-math.otf in fonts-lmodern. The
-# font packages of the document (sourcesanspro, sourcecodepro) switch to the
-# OpenType fonts that texlive-fonts-extra already ships when they run under
-# XeTeX.
+# font packages of the document (sourcesanspro, sourcecodepro) do not come
+# from apt. The next step installs them.
 RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${SNAPSHOT_DATE}" \
         > /etc/apt/sources.list \
     && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot \
@@ -91,7 +97,6 @@ RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${S
         libxrandr2 \
         lmodern=2.005-1 \
         python3=3.13.5-1 \
-        texlive-fonts-extra=2024.20250309-2 \
         texlive-lang-german=2024.20250309-1 \
         texlive-latex-base=2024.20250309-1 \
         texlive-pictures=2024.20250309-1 \
@@ -104,13 +109,39 @@ RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${S
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# The document fonts live in Debian's texlive-fonts-extra, which takes 1.6 GB
+# for hundreds of font families. The renders read four TeX packages from it:
+# sourcesanspro and sourcecodepro (the text and code fonts), and ly1 and
+# mweights, which those two load. This step takes the four packages from the
+# frozen TeX Live 2024 archive and puts them into the local TeX tree,
+# /usr/local/share/texmf. The checksums match the containerchecksum lines of
+# the archive's texlive.tlpdb. TeX Live enables the two font maps of the font
+# packages for pdfLaTeX, so updmap-sys does the same. ly1 ships maps too, but
+# TeX Live does not enable them.
+RUN set -e; \
+    for pkg in "sourcesanspro ${SOURCESANSPRO_SHA256}" "sourcecodepro ${SOURCECODEPRO_SHA256}" \
+               "ly1 ${LY1_SHA256}" "mweights ${MWEIGHTS_SHA256}"; do \
+        set -- $pkg; \
+        wget -q -O "/tmp/$1.tar.xz" "${TEXLIVE_ARCHIVE}/$1.tar.xz"; \
+        echo "$2  /tmp/$1.tar.xz" | sha256sum --check; \
+        tar xJf "/tmp/$1.tar.xz" -C /usr/local/share/texmf; \
+        rm "/tmp/$1.tar.xz"; \
+    done; \
+    rm -rf /usr/local/share/texmf/tlpkg; \
+    mktexlsr /usr/local/share/texmf; \
+    updmap-sys --enable Map=SourceSansPro.map --enable Map=SourceCodePro.map
+
 # XeTeX finds a font family through fontconfig, and fontconfig does not scan
-# the texlive tree. Link the Adobe OpenType fonts of texlive-fonts-extra into
+# the texlive tree. Link the Adobe OpenType fonts of the local TeX tree into
 # the fontconfig path, so fontspec can find "Source Sans Pro" by name and the
 # render does not stop with "The font \"Source Sans Pro\" cannot be found".
+# fc-match always answers with some font, so the two tests compare the family
+# name. They stop the build when one of the fonts is missing.
 RUN mkdir -p /usr/local/share/fonts \
-    && ln -s /usr/share/texlive/texmf-dist/fonts/opentype/adobe /usr/local/share/fonts/texmf-adobe \
-    && fc-cache -f > /dev/null
+    && ln -s /usr/local/share/texmf/fonts/opentype/adobe /usr/local/share/fonts/texmf-adobe \
+    && fc-cache -f > /dev/null \
+    && test "$(fc-match -f '%{family[0]}' 'Source Sans Pro')" = 'Source Sans Pro' \
+    && test "$(fc-match -f '%{family[0]}' 'Source Code Pro')" = 'Source Code Pro'
 
 # uv installs and runs the Python project.
 RUN wget -q -O /tmp/uv.tar.gz \

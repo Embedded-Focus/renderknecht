@@ -161,6 +161,14 @@ in README.md and the `ARG` block at the top of `Dockerfile.renderknecht`.
 - apt packages come from one Debian snapshot, not from `unstable`. A mixed apt pool
   is what made texlive configuration fail during the build.
 - Each download is checked against a SHA-256 checksum before it is installed.
+- The document fonts do not come from Debian's `texlive-fonts-extra`, which takes
+  1.6 GB. The image takes four TeX packages from the frozen TeX Live 2024 archive,
+  the release that Debian trixie ships: `sourcesanspro`, `sourcecodepro`, and
+  `ly1` and `mweights`, which those two load. The pinned SHA-256 values come from
+  packages that matched the `containerchecksum` (SHA-512) lines of the archive's
+  `texlive.tlpdb`. The build installs them into `/usr/local/share/texmf` and
+  enables the two font maps for pdfLaTeX. Two `fc-match` tests stop the build
+  when fontconfig does not find Source Sans Pro or Source Code Pro.
 - `uv sync --locked` fails the build when `uv.lock` is stale.
 - The build renders one small PDF at the end through `render_markdown`. That test covers
   preamble.yaml, the pandoc filters and the template. If that render fails, the build
@@ -285,8 +293,9 @@ versions, URLs and checksums live in `github-markdown-css-VENDORED.md`.
   - The driver sets `mainfont: Source Sans Pro` when the document does not.
     Eisvogel would otherwise load the `sourcesans` package as its XeTeX
     default, and Debian trixie ships the older `sourcesanspro` name only.
-  - The image links the OpenType fonts of `texlive-fonts-extra` into the
-    fontconfig path (`/usr/local/share/fonts/`). XeTeX finds font families
+  - The image links the OpenType fonts of the local TeX tree
+    (`/usr/local/share/texmf`) into the fontconfig path
+    (`/usr/local/share/fonts/`). XeTeX finds font families
     through fontconfig, and fontconfig does not scan the texlive tree.
   - The driver maps the one character the main font lacks, the subscript n,
     through `UNICODE_CHAR_XETEX_INCLUDE` in `renderers/pandoc.py`. Source

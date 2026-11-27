@@ -290,6 +290,7 @@ does not match.
 | Node.js | 26.12.1 | `NODE_VERSION`, `NODE_SHA256` |
 | mermaid-cli | 12.0.0 | `MERMAID_CLI_VERSION` |
 | mermaid | 12.2.0 | `MERMAID_VERSION` |
+| TeX packages sourcesanspro, sourcecodepro, ly1, mweights | TeX Live 2024 (tlnet-final) | `TEXLIVE_ARCHIVE`, `SOURCESANSPRO_SHA256`, `SOURCECODEPRO_SHA256`, `LY1_SHA256`, `MWEIGHTS_SHA256` |
 | github-markdown-css | 5.9.0 | vendored under `src/renderknecht/resources/`, see `github-markdown-css-VENDORED.md` |
 
 To change one part, edit only its version and checksum, then build and check a few

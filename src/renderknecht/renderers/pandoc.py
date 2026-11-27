@@ -586,7 +586,7 @@ DEFAULT_FONT_METADATA = {
 #: a font family through it, and Debian trixie ships the older package name
 #: `sourcesanspro` only. Setting `mainfont` makes Eisvogel skip that block
 #: and pick the font through fontspec instead, which knows the OpenType fonts
-#: that `texlive-fonts-extra` ships. The code font comes from the
+#: of the TeX package `sourcesanspro` in the image. The code font comes from the
 #: `sourcecodepro` include above, the math font from `fonts-lmodern`.
 DEFAULT_MAINFONT = "Source Sans Pro"
 
