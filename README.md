@@ -283,7 +283,7 @@ does not match.
 |------|-----|-----|
 | Base image | `debian:trixie-slim` | image digest in the `FROM` line |
 | apt packages | one snapshot date | `SNAPSHOT_DATE` |
-| graphviz, librsvg, texlive, python3 | exact versions | version suffix on each package |
+| graphviz, librsvg, python3 | exact versions | version suffix on each package |
 | uv | 0.13.6 | `UV_VERSION`, `UV_SHA256` |
 | pandoc | 3.12.1 | `PANDOC_VERSION`, `PANDOC_SHA256` |
 | pandoc-crossref | 0.3.26 | `PANDOC_CROSSREF_VERSION`, `PANDOC_CROSSREF_SHA256` |
@@ -291,7 +291,7 @@ does not match.
 | Node.js | 26.12.1 | `NODE_VERSION`, `NODE_SHA256` |
 | mermaid-cli | 12.0.0 | `MERMAID_CLI_VERSION` |
 | mermaid | 12.2.0 | `MERMAID_VERSION` |
-| TeX packages sourcesanspro, sourcecodepro, ly1, mweights | TeX Live 2024 (tlnet-final) | `TEXLIVE_ARCHIVE`, `SOURCESANSPRO_SHA256`, `SOURCECODEPRO_SHA256`, `LY1_SHA256`, `MWEIGHTS_SHA256` |
+| TeX Live | 2024 (tlnet-final), packages from docker/texlive-packages.txt | `TEXLIVE_REPOSITORY`, `TEXLIVE_INSTALLER_SHA256`, `TEXLIVE_TLPDB_SHA256` |
 | github-markdown-css | 5.9.0 | vendored under `src/renderknecht/resources/`, see `github-markdown-css-VENDORED.md` |
 
 To change one part, edit only its version and checksum, then build and check a few
@@ -306,8 +306,20 @@ the filter. It stops when they differ. The build renders one small document at t
 end. It does that through `render_markdown`, so preamble.yaml, the pandoc filters and
 the template all run. When they do not fit together, the build stops there.
 
+## LaTeX packages in the image
+
+The image carries a short list of TeX Live packages, not Debian's full TeX Live.
+The build installs the packages in `docker/texlive-packages.txt` and everything
+they depend on. A document that loads another LaTeX package through its own
+`header-includes` stops with `File 'x.sty' not found`.
+
+To add a package, find its TeX Live name on [CTAN](https://ctan.org/pkg/) (see
+"Contained in" on the package page), add one line to
+`docker/texlive-packages.txt`, and rebuild the image.
+
 Eisvogel 3.5 loads the LaTeX packages `sourcesans` and `sourcecodepro` for the default
-look. Debian trixie has the older name `sourcesanspro` only, so the renderer defaults
+look. No TeX Live 2024 installation carries `sourcesans`; the older name `sourcesanspro`
+is available, so the renderer defaults
 to `fontfamily: sourcesanspro` with `fontfamilyoptions: [default]`. The option is
 needed, because the package only defines the font. Without the option, the document
 keeps the serif font that LaTeX starts with. Eisvogel skips its own `sourcecodepro`
@@ -461,10 +473,12 @@ These items are known and open. None of them blocks a render today.
 - **Full npm pinning.** The build pins mermaid-cli and mermaid only. npm picks
   the newest matching build of every package that mermaid-cli needs. A
   committed `package-lock.json` with `npm ci` would pin the whole tree.
-- **Image size.** The image is 3.19 GB uncompressed. Debian's TeX Live is the
-  largest part. Upstream TeX Live with a minimal scheme would be smaller, but
-  the image stays with Debian's packages for now. `texlive-plain-generic`
-  (67 MB) is in the image for one file, `texfonts.map`, that pdfLaTeX reads.
+- **Image size.** The image is 2.47 GB uncompressed. TeX Live comes from the
+  frozen upstream archive with a short package list, so the TeX tree is no
+  longer the largest part.
+- **TeX Live version.** The image installs TeX Live 2024, the release that
+  Debian trixie ships. A move to TeX Live 2025 or newer is a later, separate
+  bump. The package list and the PDF output need a fresh comparison then.
 - **A rule at the start of a document.** A document that starts with a `---`
   line and has a second `---` line further down is read as having front
   matter. Start such a document with a heading or a blank line.

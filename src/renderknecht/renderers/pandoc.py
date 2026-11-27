@@ -587,7 +587,8 @@ DEFAULT_FONT_METADATA = {
 #: `sourcesanspro` only. Setting `mainfont` makes Eisvogel skip that block
 #: and pick the font through fontspec instead, which knows the OpenType fonts
 #: of the TeX package `sourcesanspro` in the image. The code font comes from the
-#: `sourcecodepro` include above, the math font from `fonts-lmodern`.
+#: `sourcecodepro` include above, the math font from the TeX Live package
+#: `lm-math`.
 DEFAULT_MAINFONT = "Source Sans Pro"
 
 

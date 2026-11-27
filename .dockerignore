@@ -6,6 +6,7 @@
 !README.md
 !entrypoint.sh
 !src/
+!docker/
 # Local tool output inside src/ must not reach the image.
 **/__pycache__
 **/*.pyc

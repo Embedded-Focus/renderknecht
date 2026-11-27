@@ -38,25 +38,29 @@ ARG NODE_SHA256=6170b2d474e1c626f43cff3adc118df9fe3b573258a4fc3d850c8dbc6b079bbd
 # build installs mermaid 12.2.0 as well. A test makes sure that mmdc loads that copy.
 ARG MERMAID_CLI_VERSION=12.0.0
 ARG MERMAID_VERSION=12.2.0
-# Four TeX packages come from the frozen archive of TeX Live 2024, the release
-# that Debian trixie ships, instead of the 1.6 GB texlive-fonts-extra package.
-ARG TEXLIVE_ARCHIVE=https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2024/tlnet-final/archive
-ARG SOURCESANSPRO_SHA256=1c9558be99163e277388d76c8017495e267e87f51b7749b2bb43827b77aadbde
-ARG SOURCECODEPRO_SHA256=1ec9052d3e9664439eec2449dbe3671e076eab45ceeae2deebfff16dde854c26
-ARG LY1_SHA256=8ed0ce5583601e3d0aa1d53f689553196882951fb7296959957b49fa26637879
-ARG MWEIGHTS_SHA256=532c2904fca77f8001f10ad7484bc4b09693d19912febc3faa8d201afcafe47e
+# TeX Live comes from the frozen archive of TeX Live 2024, the release that
+# Debian trixie ships. The installer and the package database carry pinned
+# checksums. The database holds the SHA-512 of every package archive.
+ARG TEXLIVE_REPOSITORY=https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2024/tlnet-final
+ARG TEXLIVE_INSTALLER_SHA256=aa7328fe0f5a66936a6ed456f060d684310c6fc019cf8f29bd37abc65a1d9697
+ARG TEXLIVE_TLPDB_SHA256=0681a5d5ca26e6f9deb7cc0e2a7564fb301ffd60c2e636c1b14abc330a17c274
 
 # The Python interpreter comes from Debian. uv must not download another one.
 ENV UV_PYTHON_DOWNLOADS=never
 
 # python3 carries the same version as in the runtime stage, because the venv
 # that uv builds here points at /usr/bin/python3. Node.js needs libatomic1
-# and libstdc++6, and puppeteer needs unzip to unpack Chrome.
+# and libstdc++6, and puppeteer needs unzip to unpack Chrome. install-tl and
+# tlmgr are Perl programs, and perl-base alone lacks modules they need.
+# tlmgr regenerates the xetex format, and the xetex binary links
+# libfontconfig.so.1, so the builder needs libfontconfig1.
 RUN apt-get update \
     && apt-get install -yy --no-install-recommends \
         ca-certificates \
         libatomic1 \
+        libfontconfig1 \
         libstdc++6 \
+        perl \
         python3=3.13.5-1 \
         unzip \
         wget \
@@ -64,26 +68,37 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# The document fonts live in Debian's texlive-fonts-extra, which takes 1.6 GB
-# for hundreds of font families. The renders read four TeX packages from it:
-# sourcesanspro and sourcecodepro (the text and code fonts), and ly1 and
-# mweights, which those two load. This step takes the four packages from the
-# frozen TeX Live 2024 archive and unpacks them into /opt/texmf-local. The
-# checksums match the containerchecksum lines of the archive's texlive.tlpdb.
-# The runtime stage copies the tree into the local TeX tree,
-# /usr/local/share/texmf, and registers it there, because the TeX tools live
-# in that stage.
-RUN set -e; \
-    mkdir -p /opt/texmf-local; \
-    for pkg in "sourcesanspro ${SOURCESANSPRO_SHA256}" "sourcecodepro ${SOURCECODEPRO_SHA256}" \
-               "ly1 ${LY1_SHA256}" "mweights ${MWEIGHTS_SHA256}"; do \
-        set -- $pkg; \
-        wget -q -O "/tmp/$1.tar.xz" "${TEXLIVE_ARCHIVE}/$1.tar.xz"; \
-        echo "$2  /tmp/$1.tar.xz" | sha256sum --check; \
-        tar xJf "/tmp/$1.tar.xz" -C /opt/texmf-local; \
-        rm "/tmp/$1.tar.xz"; \
-    done; \
-    rm -rf /opt/texmf-local/tlpkg
+# Debian's TeX Live takes about 750 MB and carries thousands of packages that
+# no render reads. The image installs upstream TeX Live 2024 into /opt/texlive
+# with a short package list instead. The list lives in
+# docker/texlive-packages.txt; a document that loads a LaTeX package outside
+# that list stops with "File 'x.sty' not found".
+#
+# The install runs from a local repository and not from the network, because
+# the TeX Live key inside the 2024 installer has expired since the release.
+# The installer would print "(not verified)" and install anyway, so the build
+# does not rely on the installer's check. It pins the SHA-256 of the installer
+# and of the package database, resolves every package archive that the list
+# needs through the database, and checks each archive against the SHA-512 that
+# the database holds. install-tl and tlmgr check each archive once more when
+# they install from the local repository.
+COPY docker/texlive-packages.txt docker/texlive-containers.py docker/texlive.profile /tmp/texlive/
+RUN set -e \
+    && mkdir -p /tmp/tlrepo/tlpkg /tmp/tlrepo/archive /tmp/install-tl \
+    && wget -q -O /tmp/install-tl.tar.gz "${TEXLIVE_REPOSITORY}/install-tl-unx.tar.gz" \
+    && echo "${TEXLIVE_INSTALLER_SHA256}  /tmp/install-tl.tar.gz" | sha256sum --check \
+    && tar xzf /tmp/install-tl.tar.gz --strip-components=1 -C /tmp/install-tl \
+    && wget -q -O /tmp/tlrepo/tlpkg/texlive.tlpdb "${TEXLIVE_REPOSITORY}/tlpkg/texlive.tlpdb" \
+    && echo "${TEXLIVE_TLPDB_SHA256}  /tmp/tlrepo/tlpkg/texlive.tlpdb" | sha256sum --check \
+    && (cd /tmp/tlrepo/tlpkg && sha512sum texlive.tlpdb > texlive.tlpdb.sha512) \
+    && packages=$(grep -v -e '^#' -e '^$' /tmp/texlive/texlive-packages.txt) \
+    && python3 -I /tmp/texlive/texlive-containers.py /tmp/tlrepo/tlpkg/texlive.tlpdb x86_64-linux \
+        scheme-infraonly $packages > /tmp/texlive/containers.sha512 \
+    && sed "s|^[0-9a-f]*  |${TEXLIVE_REPOSITORY}/archive/|" /tmp/texlive/containers.sha512 > /tmp/texlive/urls.txt \
+    && (cd /tmp/tlrepo/archive && wget -q -i /tmp/texlive/urls.txt && sha512sum --check --quiet /tmp/texlive/containers.sha512) \
+    && perl /tmp/install-tl/install-tl -profile /tmp/texlive/texlive.profile -repository /tmp/tlrepo \
+    && /opt/texlive/bin/x86_64-linux/tlmgr --repository /tmp/tlrepo install $packages \
+    && rm -rf /tmp/tlrepo /tmp/install-tl /tmp/install-tl.tar.gz /tmp/texlive
 
 # uv installs and runs the Python project.
 RUN wget -q -O /tmp/uv.tar.gz \
@@ -199,23 +214,20 @@ LABEL org.opencontainers.image.authors="Rainer Poisel <rainer@honeytreelabs.com>
 # needs libatomic1 and libstdc++6, which are in that group too.
 #
 # apt installs no Recommends. They pulled in a Java runtime, Mesa drivers and
-# other packages that no render uses. The renders do use three packages that
-# came through Recommends before, so the list names them: fonts-urw-base35 for
-# the Times labels of GraphViz, lmodern for Eisvogel under pdfLaTeX, and
-# texlive-plain-generic for texfonts.map.
+# other packages that no render uses. The renders do use one package that
+# came through Recommends before, so the list names it: fonts-urw-base35 for
+# the Times labels of GraphViz.
 #
-# The PDF runs through XeTeX, which reads every Unicode character natively.
-# pdfLaTeX would stop on characters such as e⁻ (U+207B) that no mapping table
-# covers. texlive-xetex brings the engine, and texlive-latex-extra (a hard
-# dependency of it) brings fontspec and unicode-math. unicode-math needs an
-# OpenType math font; Debian puts latinmodern-math.otf in fonts-lmodern. The
-# font packages of the document (sourcesanspro, sourcecodepro) do not come
-# from apt. The builder downloads them, and the next step installs them.
+# TeX Live does not come from apt. The builder installs upstream TeX Live 2024
+# into /opt/texlive, and the step after this one copies the whole tree. The
+# upstream xetex binary links the system's libfontconfig.so.1 and
+# libfreetype.so.6, which the fontconfig package brings in. pdftex and
+# kpsewhich need only libc. The font packages of the document
+# (sourcesanspro, sourcecodepro) are part of the TeX Live install.
 RUN apt-get update \
     && apt-get install -yy --no-install-recommends \
         ca-certificates \
         fontconfig \
-        fonts-lmodern=2.005-1 \
         fonts-liberation \
         fonts-urw-base35=20200910-8 \
         graphviz=2.42.4-3 \
@@ -240,32 +252,25 @@ RUN apt-get update \
         libxfixes3 \
         libxkbcommon0 \
         libxrandr2 \
-        lmodern=2.005-1 \
         python3=3.13.5-1 \
-        texlive-lang-german=2024.20250309-1 \
-        texlive-latex-base=2024.20250309-1 \
-        texlive-pictures=2024.20250309-1 \
-        texlive-plain-generic=2024.20250309-2 \
-        texlive-science=2024.20250309-2 \
-        texlive-xetex=2024.20250309-1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# The four TeX packages from the builder go into the local TeX tree. TeX Live
-# enables the two font maps of the font packages for pdfLaTeX, so updmap-sys
-# does the same. ly1 ships maps too, but TeX Live does not enable them.
-COPY --from=builder /opt/texmf-local/ /usr/local/share/texmf/
-RUN mktexlsr /usr/local/share/texmf \
-    && updmap-sys --enable Map=SourceSansPro.map --enable Map=SourceCodePro.map
+# The TeX Live tree from the builder carries the engines, the formats and the
+# package file lists, and it already points at the same paths it points at
+# here, so the runtime stage runs no TeX setup of its own.
+COPY --from=builder /opt/texlive/ /opt/texlive/
+ENV PATH=/opt/texlive/bin/x86_64-linux:${PATH}
 
 # XeTeX finds a font family through fontconfig, and fontconfig does not scan
-# the texlive tree. Link the Adobe OpenType fonts of the local TeX tree into
-# the fontconfig path, so fontspec can find "Source Sans Pro" by name and the
-# render does not stop with "The font \"Source Sans Pro\" cannot be found".
-# fc-match always answers with some font, so the two tests compare the family
-# name. They stop the build when one of the fonts is missing.
+# the TeX tree. Link the Adobe OpenType fonts of the TeX Live tree in
+# /opt/texlive into the fontconfig path, so fontspec can find "Source Sans Pro"
+# by name and the render does not stop with "The font \"Source Sans Pro\"
+# cannot be found". fc-match always answers with some font, so the two tests
+# compare the family name. They stop the build when one of the fonts is
+# missing.
 RUN mkdir -p /usr/local/share/fonts \
-    && ln -s /usr/local/share/texmf/fonts/opentype/adobe /usr/local/share/fonts/texmf-adobe \
+    && ln -s /opt/texlive/texmf-dist/fonts/opentype/adobe /usr/local/share/fonts/texmf-adobe \
     && fc-cache -f > /dev/null \
     && test "$(fc-match -f '%{family[0]}' 'Source Sans Pro')" = 'Source Sans Pro' \
     && test "$(fc-match -f '%{family[0]}' 'Source Code Pro')" = 'Source Code Pro'
@@ -332,6 +337,19 @@ RUN printf -- '---\npandoc-options: [crossref]\n---\n\n# One {#sec:one}\n\nA for
 # step above. The driver maps e⁻ and H₂O for pdfLaTeX.
 RUN PDF_ENGINE=pdflatex python -c "from pathlib import Path; from renderknecht.renderers import pandoc; tmp = []; Path('/tmp/smoke-pdflatex.pdf').write_bytes(pandoc.render_markdown(Path('/tmp/smoke.md').read_text(), tmp))" \
     && grep -q '%PDF-' /tmp/smoke-pdflatex.pdf && rm -f /tmp/smoke-pdflatex.pdf
+
+# The feature document turns on the Eisvogel and pandoc features that load
+# extra LaTeX packages: a watermark, a page background, strikeout and
+# highlight, code in a footnote, \cancel, and a table row span. The image
+# carries a short TeX package list (docker/texlive-packages.txt), so a
+# package that falls off the list stops the build here.
+COPY docker/smoke-features.md /tmp/smoke-features.md
+RUN for engine in xelatex pdflatex; do \
+        PDF_ENGINE=$engine python -c "from pathlib import Path; from renderknecht.renderers import pandoc; tmp = []; Path('/tmp/smoke-features.pdf').write_bytes(pandoc.render_markdown(Path('/tmp/smoke-features.md').read_text(), tmp))" \
+        && grep -q '%PDF-' /tmp/smoke-features.pdf \
+        && rm -f /tmp/smoke-features.pdf || exit 1; \
+    done \
+    && rm -f /tmp/smoke-features.md
 
 # A render of a document without front matter. The preamble and the font
 # defaults travel in the front matter, so the driver adds an empty one. Without
