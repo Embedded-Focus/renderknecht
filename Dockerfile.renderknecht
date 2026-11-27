@@ -231,6 +231,13 @@ RUN printf -- '---\npandoc-options: [crossref]\n---\n\n# One {#sec:one}\n\nA for
     && python -c "from pathlib import Path; from renderknecht.renderers import pandoc; tmp = []; Path('/tmp/smoke.pdf').write_bytes(pandoc.render_markdown(Path('/tmp/smoke.md').read_text(), tmp))" \
     && grep -q '%PDF-' /tmp/smoke.pdf && rm -f /tmp/smoke.pdf
 
+# The same render through pdfLaTeX, which PDF_ENGINE=pdflatex selects. pdfLaTeX
+# reads Type 1 fonts and font maps that XeTeX does not use, so a missing TeX
+# package can break this engine alone. The render reuses /tmp/smoke.md from the
+# step above. The driver maps e⁻ and H₂O for pdfLaTeX.
+RUN PDF_ENGINE=pdflatex python -c "from pathlib import Path; from renderknecht.renderers import pandoc; tmp = []; Path('/tmp/smoke-pdflatex.pdf').write_bytes(pandoc.render_markdown(Path('/tmp/smoke.md').read_text(), tmp))" \
+    && grep -q '%PDF-' /tmp/smoke-pdflatex.pdf && rm -f /tmp/smoke-pdflatex.pdf
+
 # One HTML render at build time through the same code path that a real document
 # uses. The test reads the HTML template and the vendored github-markdown-css
 # files and inlines the stylesheet. The front matter picks the system theme, so
