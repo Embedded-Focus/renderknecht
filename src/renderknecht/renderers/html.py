@@ -22,9 +22,6 @@ from ..util.pandoc_wrapper import (
 )
 from . import pandoc
 
-#: Matches the document's YAML front matter, same as in the PDF path.
-_FRONT_MATTER = re.compile(r"^---\s*(.*?)---", re.DOTALL)
-
 #: Front-matter keys that only the LaTeX/PDF path consumes. The HTML writer
 #: ignores them, and passing them through would print LaTeX as document text
 #: or hand pandoc settings it cannot act on. Keys with the `titlepage-`
@@ -104,14 +101,16 @@ def _prepare_metadata(document_yaml: str) -> dict:
 def prepare_markdown_html(markdown: str) -> tuple[str, dict]:
     """Parse the document front matter and rewrite it for the HTML export.
 
+    A document without front matter gets the preamble too, like in the PDF
+    path, so a `theme` or `lang` in the preamble applies to it.
+
     :param markdown: Markdown document with optional YAML front matter.
     :returns: Tuple of the enriched markdown (front matter replaced with the
-        cleaned metadata, or dropped when the document has none) and the
-        metadata dict.
+        cleaned metadata) and the metadata dict.
     """
-    match = _FRONT_MATTER.search(markdown)
-    if not match:
-        return markdown, {}
+    markdown = pandoc.with_front_matter(markdown)
+    match = pandoc.FRONT_MATTER.match(markdown)
+    assert match is not None  # with_front_matter guarantees a block
     metadata = _prepare_metadata(match.group(1))
     enriched = f"---\n{yaml.dump(metadata, default_flow_style=False, indent=2)}---"
     return markdown[: match.start()] + enriched + markdown[match.end() :], metadata
