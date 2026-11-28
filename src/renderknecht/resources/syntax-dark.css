@@ -1,0 +1,102 @@
+/* Colors for the token classes that pandoc writes into code blocks with the
+   pygments syntax-highlighting style. The colors come from the `.pl-*` rules
+   of github-markdown-dark.css, v5.9.0 (the GitHub dark code palette); the
+   `.pl-*` rule for each group is named beside it. The selectors start with
+   `.markdown-body`, so they are more specific than the `code span.kw` rules
+   that pandoc inlines, and pandoc's colors never leak through. Every class
+   resets the weight and the style, because the pygments rules make some
+   tokens bold or italic and GitHub does not. */
+
+.markdown-body code span.kw,
+.markdown-body code span.cf,
+.markdown-body code span.im,
+.markdown-body code span.pp,
+.markdown-body code span.op {
+  /* .pl-k */
+  color: #ff7b72;
+}
+
+.markdown-body code span.dv,
+.markdown-body code span.bn,
+.markdown-body code span.fl,
+.markdown-body code span.cn,
+.markdown-body code span.bu,
+.markdown-body code span.dt,
+.markdown-body code span.at,
+.markdown-body code span.sc {
+  /* .pl-c1 */
+  color: #79c0ff;
+}
+
+.markdown-body code span.st,
+.markdown-body code span.ch,
+.markdown-body code span.vs,
+.markdown-body code span.ss {
+  /* .pl-s */
+  color: #a5d6ff;
+}
+
+.markdown-body code span.fu,
+.markdown-body code span.ex {
+  /* .pl-en */
+  color: #d2a8ff;
+}
+
+.markdown-body code span.va,
+.markdown-body code span.wa {
+  /* .pl-v */
+  color: #ffa657;
+}
+
+.markdown-body code span.co,
+.markdown-body code span.do,
+.markdown-body code span.an,
+.markdown-body code span.cv,
+.markdown-body code span.in {
+  /* .pl-c */
+  color: #9198a1;
+}
+
+.markdown-body code span.er,
+.markdown-body code span.al {
+  /* .pl-bu */
+  color: #f85149;
+}
+
+.markdown-body code span.ot {
+  /* GitHub carries no own color for the "Other" class. */
+  color: inherit;
+}
+
+.markdown-body code span.kw,
+.markdown-body code span.cf,
+.markdown-body code span.im,
+.markdown-body code span.pp,
+.markdown-body code span.op,
+.markdown-body code span.dv,
+.markdown-body code span.bn,
+.markdown-body code span.fl,
+.markdown-body code span.cn,
+.markdown-body code span.bu,
+.markdown-body code span.dt,
+.markdown-body code span.at,
+.markdown-body code span.sc,
+.markdown-body code span.st,
+.markdown-body code span.ch,
+.markdown-body code span.vs,
+.markdown-body code span.ss,
+.markdown-body code span.fu,
+.markdown-body code span.ex,
+.markdown-body code span.va,
+.markdown-body code span.wa,
+.markdown-body code span.co,
+.markdown-body code span.do,
+.markdown-body code span.an,
+.markdown-body code span.cv,
+.markdown-body code span.in,
+.markdown-body code span.er,
+.markdown-body code span.al,
+.markdown-body code span.ot {
+  font-weight: normal;
+  font-style: normal;
+}

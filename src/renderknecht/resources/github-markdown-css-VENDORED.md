@@ -23,3 +23,7 @@ because the combined file cannot force a theme against the operating system
 preference: its `.markdown-body` selector always matches inside the media
 query. Documents pick a variant with the `theme` front-matter key (`light`,
 `dark`, or `system`, default `system`).
+
+The `syntax-light.css` and `syntax-dark.css` files in this directory are not
+vendored files. They copy the code colors from the `.pl-*` rules of the vendored
+files, so you must update them when you bump github-markdown-css.

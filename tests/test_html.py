@@ -1,5 +1,7 @@
+import importlib.resources
 import json
 import os
+import re
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -222,6 +224,98 @@ def test_html_arguments_declare_the_root_color_scheme() -> None:
     assert "color-scheme:light dark" in args
     assert "color-scheme:light" in pandoc_wrapper.determine_pandoc_html_arguments({}, "light")
     assert "color-scheme:dark" in pandoc_wrapper.determine_pandoc_html_arguments({}, "dark")
+
+
+def test_html_arguments_request_pandoc_token_markup() -> None:
+    """pandoc must wrap the code tokens in spans, because the page carries no JavaScript highlighter."""
+    args = pandoc_wrapper.determine_pandoc_html_arguments({}, "light")
+    assert "--syntax-highlighting=pygments" in args
+
+
+def test_pdf_arguments_keep_idiomatic_highlighting() -> None:
+    """The PDF path needs no token markup: idiomatic keeps its own LaTeX highlighting setup."""
+    args = pandoc_wrapper.determine_pandoc_arguments({})
+    assert "--syntax-highlighting=idiomatic" in args
+    assert "--syntax-highlighting=pygments" not in args
+
+
+# Every token class that the pandoc highlighting CSS names, taken from the
+# per-class comments ("/* Keyword */" and so on) in the CSS that pandoc
+# 3.12.1 inlines for the pygments style.
+PANDOC_TOKEN_CLASSES = frozenset(
+    [
+        "al",
+        "an",
+        "at",
+        "bn",
+        "bu",
+        "cf",
+        "ch",
+        "cn",
+        "co",
+        "cv",
+        "do",
+        "dt",
+        "dv",
+        "er",
+        "ex",
+        "fl",
+        "fu",
+        "im",
+        "in",
+        "kw",
+        "op",
+        "ot",
+        "pp",
+        "sc",
+        "ss",
+        "st",
+        "va",
+        "vs",
+        "wa",
+    ]
+)
+
+
+def test_syntax_stylesheets_color_every_token_class() -> None:
+    """Each file must name every class, so no pygments color leaks onto a dark page."""
+    resources = importlib.resources.files("renderknecht") / "resources"
+    for name in ("syntax-light.css", "syntax-dark.css"):
+        css = (resources / name).read_text()
+        classes = set(re.findall(r"span\.([a-z]{2})\b", css))
+        assert classes == PANDOC_TOKEN_CLASSES, name
+
+
+@pytest.mark.parametrize(
+    ("theme", "light_color", "dark_color", "media_blocks"),
+    [
+        ("light", True, False, 0),
+        ("dark", False, True, 0),
+        ("system", True, True, 1),
+    ],
+)
+def test_syntax_stylesheet_follows_theme(
+    theme: str, light_color: bool, dark_color: bool, media_blocks: int
+) -> None:
+    css = pandoc_wrapper.syntax_stylesheet(theme)
+    assert ("#cf222e" in css) is light_color
+    assert ("#ff7b72" in css) is dark_color
+    assert css.count("@media (prefers-color-scheme: dark)") == media_blocks
+    if media_blocks:
+        # The dark palette must sit inside the media query, not before it.
+        assert css.index("#ff7b72") > css.index("@media (prefers-color-scheme: dark)")
+
+
+def test_syntax_stylesheet_rejects_unknown_theme() -> None:
+    with pytest.raises(KeyError):
+        pandoc_wrapper.syntax_stylesheet("sepia")
+
+
+def test_html_arguments_inline_the_syntax_stylesheet() -> None:
+    """The code colors must ride in the same template variable as the theme stylesheet."""
+    args = pandoc_wrapper.determine_pandoc_html_arguments({}, "dark")
+    stylesheet = next(arg for arg in args if arg.startswith("stylesheet:"))
+    assert stylesheet.endswith(pandoc_wrapper.syntax_stylesheet("dark"))
 
 
 def test_html_arguments_support_toc_and_crossref_options() -> None:
