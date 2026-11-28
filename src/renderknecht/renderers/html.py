@@ -17,6 +17,7 @@ from yaml import SafeLoader
 
 from ..util.pandoc_wrapper import (
     DEFAULT_HTML_THEME,
+    DEFAULT_MERMAID_LOOK,
     HTML_THEMES,
     MERMAID_LOOKS,
     determine_pandoc_html_arguments,
@@ -53,6 +54,10 @@ class UnsupportedThemeError(ValueError):
     """The document names a `theme` that :data:`HTML_THEMES` does not have."""
 
 
+class UnsupportedMermaidLookError(ValueError):
+    """The document names a `mermaid-look` that :data:`MERMAID_LOOKS` does not have."""
+
+
 def resolve_theme(metadata: dict) -> str:
     """Return the HTML theme that the `theme` metadata key picks.
 
@@ -73,6 +78,28 @@ def resolve_theme(metadata: dict) -> str:
         known = ", ".join(sorted(HTML_THEMES))
         raise UnsupportedThemeError(f"Unsupported theme: {theme!r}. Choose one of: {known}")
     return theme
+
+
+def resolve_mermaid_look(metadata: dict) -> str:
+    """Return the Mermaid look that the `mermaid-look` metadata key picks.
+
+    Pass the metadata from :func:`prepare_markdown_html`, so that a
+    `mermaid-look` in the preamble applies and the document's own key wins
+    over it. A missing key or a null value means the default look. Anything
+    else must name a look that exists.
+
+    :param metadata: Merged preamble and document metadata.
+    :returns: One of the keys of :data:`MERMAID_LOOKS`.
+    :raises UnsupportedMermaidLookError: if the metadata names a look that
+        does not exist, or a value that is not a string.
+    """
+    look = metadata.get("mermaid-look")
+    if look is None:
+        look = DEFAULT_MERMAID_LOOK
+    if not isinstance(look, str) or look not in MERMAID_LOOKS:
+        known = ", ".join(sorted(MERMAID_LOOKS))
+        raise UnsupportedMermaidLookError(f"Unsupported mermaid-look: {look!r}. Choose one of: {known}")
+    return look
 
 
 def _prepare_metadata(document_yaml: str) -> dict:
@@ -126,7 +153,7 @@ def _data_url(svg: str) -> str:
     return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
 
 
-def embed_diagrams_html(markdown: str, theme: str) -> tuple[str, dict[str, str]]:
+def embed_diagrams_html(markdown: str, theme: str, look: str) -> tuple[str, dict[str, str]]:
     """Replace diagram code blocks with image references to data URLs.
 
     The fence parsing and the caption/attribute handling are the PDF path's
@@ -139,6 +166,8 @@ def embed_diagrams_html(markdown: str, theme: str) -> tuple[str, dict[str, str]]
 
     :param markdown: Markdown to process.
     :param theme: One of the keys of :data:`HTML_THEMES`.
+    :param look: One of the keys of :data:`MERMAID_LOOKS`, from
+        :func:`resolve_mermaid_look`.
     :returns: Tuple of the markdown with diagram blocks replaced by image
         references, and a map from the light Mermaid data URL to its dark
         variant. The map is empty unless the theme is `system`; the HTML
@@ -146,7 +175,7 @@ def embed_diagrams_html(markdown: str, theme: str) -> tuple[str, dict[str, str]]
     :raises subprocess.CalledProcessError: if a diagram command fails.
     """
     _, color_scheme = HTML_THEMES[theme]
-    mermaid_themes = [MERMAID_LOOKS["classic"][palette] for palette in color_scheme.split()]
+    mermaid_themes = [MERMAID_LOOKS[look][palette] for palette in color_scheme.split()]
     dark_variants: dict[str, str] = {}
 
     def replace(match: re.Match) -> str:
@@ -155,7 +184,8 @@ def embed_diagrams_html(markdown: str, theme: str) -> tuple[str, dict[str, str]]
         caption = match.group(3) if match.group(3) else ""
         if match.group(1) == "mermaid":
             svgs = [
-                pandoc.render_mermaid_svg(block_content, mermaid_theme) for mermaid_theme in mermaid_themes
+                pandoc.render_mermaid_svg(block_content, mermaid_theme, look=look)
+                for mermaid_theme in mermaid_themes
             ]
             url = _data_url(svgs[0])
             for svg in svgs[1:]:
@@ -205,12 +235,15 @@ def render_markdown_html(markdown: str) -> bytes:
     :returns: The standalone HTML document as UTF-8 bytes.
     :raises UnsupportedThemeError: if the document or the preamble names an
         unsupported `theme`.
+    :raises UnsupportedMermaidLookError: if the document or the preamble names
+        an unsupported `mermaid-look`.
     :raises subprocess.CalledProcessError: if pandoc or a diagram command
         fails.
     """
     markdown, metadata = prepare_markdown_html(markdown)
     theme = resolve_theme(metadata)
-    markdown, dark_variants = embed_diagrams_html(markdown, theme)
+    look = resolve_mermaid_look(metadata)
+    markdown, dark_variants = embed_diagrams_html(markdown, theme, look)
     markdown = pandoc.append_references(markdown, metadata)
 
     command = determine_pandoc_html_arguments(metadata, theme)

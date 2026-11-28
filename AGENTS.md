@@ -270,9 +270,10 @@ preamble sets a default and the document's own key wins.
 The HTML export renders Mermaid as SVG, not as PDF. It embeds every diagram as
 a `data:image/svg+xml;base64` URL, so the page works after the container is
 gone. The SVGs are rendered with `-b transparent`, so the page color shows
-through behind the diagram. They also use the classic look (`"look": "classic"`
-in the mmdc config). Mermaid 12 defaults most diagram types to the neo look,
-and its shadow and gradient borders look inverted with the `dark` theme. With
+through behind the diagram. `MERMAID_LOOKS` in `util/pandoc_wrapper.py` maps
+each look to one Mermaid theme per palette, and `neo` is the default. The
+look is always sent to `mmdc` in the config file, because some diagram types
+have no look default of their own and fall back to `classic`. With
 `theme: system`, it renders each Mermaid diagram twice, once per palette, and
 wraps the two images in a `<picture>` element. The browser picks the palette.
 The README tells the user how to bump the vendored CSS; the exact versions,
