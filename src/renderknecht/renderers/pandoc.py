@@ -684,13 +684,16 @@ def render_plantuml(markup: str) -> str:
 MERMAID_PUPPETEER_CONFIG = "/etc/renderknecht/puppeteer.json"
 
 
-def _run_mmdc(markup: str, suffix: str, theme_config: dict | None) -> bytes:
+def _run_mmdc(markup: str, suffix: str, theme_config: dict | None, background: str | None = None) -> bytes:
     """Render one Mermaid diagram with the mmdc command and return the output bytes.
 
     :param markup: Mermaid source code.
     :param suffix: File extension of the output file, e.g. ``.pdf`` or ``.svg``.
     :param theme_config: Mermaid initialize config passed to mmdc as ``-c``, or
         None to let mmdc use its own defaults.
+    :param background: Canvas color passed to mmdc as ``-b``, or None to keep
+        the default of mmdc (white). mmdc applies the color to SVG output
+        only, so the PDF path never needs it.
     :returns: The rendered diagram as bytes.
     :raises subprocess.CalledProcessError: if mmdc rejects the input, for example
         on invalid Mermaid syntax.
@@ -707,6 +710,10 @@ def _run_mmdc(markup: str, suffix: str, theme_config: dict | None) -> bytes:
             command += ["-c", str(config)]
         if puppeteer_config := _puppeteer_config():
             command += ["-p", str(puppeteer_config)]
+        # Before MERMAID_ARGS, so a user can override the background. The last
+        # -b value on the command line wins.
+        if background is not None:
+            command += ["-b", background]
         command += shlex.split(os.environ.get("MERMAID_ARGS", ""))
 
         process = subprocess.run(command, capture_output=True)  # noqa: S603
@@ -748,7 +755,8 @@ def render_mermaid_svg(markup: str, theme: str = "default") -> str:
     not pass through librsvg and keeps its text. The theme is the Mermaid
     initialize theme name, e.g. ``default`` for the light palette and ``dark``
     for the dark one. The colors are baked into the SVG, so a diagram only
-    matches the page when both use the same palette.
+    matches the page when both use the same palette. The SVG has a transparent
+    background, so the page color of the active theme shows through.
 
     :param markup: Mermaid source code.
     :param theme: Mermaid initialize theme name.
@@ -757,7 +765,7 @@ def render_mermaid_svg(markup: str, theme: str = "default") -> str:
     :raises subprocess.CalledProcessError: if mmdc rejects the input, for example
         on invalid Mermaid syntax.
     """
-    return _run_mmdc(markup, ".svg", {"theme": theme}).decode("utf-8")
+    return _run_mmdc(markup, ".svg", {"theme": theme}, background="transparent").decode("utf-8")
 
 
 def _puppeteer_config() -> Path | None:
