@@ -286,6 +286,17 @@ def test_syntax_stylesheets_color_every_token_class() -> None:
         assert classes == PANDOC_TOKEN_CLASSES, name
 
 
+@pytest.mark.parametrize("palette", ["light", "dark"])
+def test_syntax_stylesheets_use_the_vendored_code_colors(palette: str) -> None:
+    """The colors come from the .pl-* rules of the vendored file, so a stale or swapped color must fail."""
+    resources = importlib.resources.files("renderknecht") / "resources"
+    syntax = (resources / f"syntax-{palette}.css").read_text()
+    vendored = (resources / f"github-markdown-{palette}.css").read_text()
+    colors = set(re.findall(r"#[0-9a-f]{6}\b", syntax))
+    assert colors
+    assert colors <= set(re.findall(r"#[0-9a-f]{6}\b", vendored))
+
+
 @pytest.mark.parametrize(
     ("theme", "light_color", "dark_color", "media_blocks"),
     [
