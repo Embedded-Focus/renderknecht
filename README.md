@@ -121,10 +121,10 @@ A document without any front matter gets the preamble too.
 GraphViz and PlantUML diagrams keep their own baked-in colors and read best on
 a light page. The HTML export renders Mermaid diagrams as SVG on a transparent
 background, so the page color shows through; the PDF export keeps its PDF
-output. Code blocks get the GitHub code
-colors of the active theme. A block needs a language name after the fence, for
-example `` ```lua ``. LaTeX-specific front matter (header includes, fonts,
-title pages) does not apply to HTML and is ignored.
+output. Code blocks get the GitHub code colors of the active theme. A block
+needs a language name after the fence, for example `` ```lua ``. LaTeX-specific
+front matter (header includes, fonts, title pages) does not apply to HTML and
+is ignored.
 
 ## Per-user resources
 
