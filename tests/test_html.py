@@ -552,7 +552,7 @@ def test_render_mermaid_svg_requests_transparent_background(run: MagicMock) -> N
     """mmdc writes its default white background into the SVG; the page color must show through instead."""
     _fake_mmdc_svg(run)
 
-    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", look="classic") == "<svg>diagram</svg>"
+    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", "default", look="classic") == "<svg>diagram</svg>"
 
     command = run.call_args.args[0]
     assert command[command.index("-b") + 1] == "transparent"
@@ -564,7 +564,7 @@ def test_render_mermaid_svg_lets_mermaid_args_override_background(run: MagicMock
     os.environ["MERMAID_ARGS"] = "-b red"
     _fake_mmdc_svg(run)
 
-    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", look="classic") == "<svg>diagram</svg>"
+    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", "default", look="classic") == "<svg>diagram</svg>"
 
     command = run.call_args.args[0]
     assert command.index("red") > command.index("transparent")

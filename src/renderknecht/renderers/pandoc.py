@@ -748,7 +748,7 @@ def render_mermaid(markup: str) -> bytes:
     return _run_mmdc(markup, ".pdf", None)
 
 
-def render_mermaid_svg(markup: str, theme: str = "default", *, look: str) -> str:
+def render_mermaid_svg(markup: str, theme: str, *, look: str) -> str:
     """Render a Mermaid block to an SVG with the named Mermaid theme and look.
 
     The HTML export serves the diagram straight to the browser, so the SVG does
@@ -758,13 +758,15 @@ def render_mermaid_svg(markup: str, theme: str = "default", *, look: str) -> str
     matches the page when both use the same palette. The SVG has a transparent
     background, so the page color of the active theme shows through.
 
-    The look is a key of :data:`MERMAID_LOOKS`, e.g. ``neo`` or ``classic``.
-    A document can still pick another look in its own Mermaid configuration,
-    for example ``%%{init: {"look": "classic"}}%%``.
+    The look is a key of
+    :data:`~renderknecht.util.pandoc_wrapper.MERMAID_LOOKS`, e.g. ``neo`` or
+    ``classic``. A document can still pick another look in its own Mermaid
+    configuration, for example ``%%{init: {"look": "classic"}}%%``.
 
     :param markup: Mermaid source code.
     :param theme: Mermaid initialize theme name.
-    :param look: Mermaid look name, a key of :data:`MERMAID_LOOKS`.
+    :param look: Mermaid look name, a key of
+        :data:`~renderknecht.util.pandoc_wrapper.MERMAID_LOOKS`.
     :returns: The diagram as an SVG document.
     :raises FileNotFoundError: if ``mmdc`` is not on PATH.
     :raises subprocess.CalledProcessError: if mmdc rejects the input, for example
