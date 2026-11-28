@@ -361,6 +361,15 @@ def test_syntax_stylesheet_rejects_unknown_theme() -> None:
         pandoc_wrapper.syntax_stylesheet("sepia")
 
 
+def test_mermaid_looks_cover_every_palette() -> None:
+    """embed_diagrams_html() looks up one Mermaid theme per palette word, and a missing word stops the render."""
+    palettes = {
+        word for _, color_scheme in pandoc_wrapper.HTML_THEMES.values() for word in color_scheme.split()
+    }
+    for look, themes in pandoc_wrapper.MERMAID_LOOKS.items():
+        assert set(themes) == palettes, look
+
+
 def test_html_arguments_inline_the_syntax_stylesheet() -> None:
     """The code colors must ride in the same template variable as the theme stylesheet."""
     args = pandoc_wrapper.determine_pandoc_html_arguments({}, "dark")

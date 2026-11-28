@@ -24,18 +24,29 @@ def pdf_engine() -> str:
 
 #: The HTML export themes a document can pick with the `theme` front-matter
 #: key. Each entry carries (in order): the vendored github-markdown-css
-#: variant to inline, the `color-scheme` declaration for `:root`, and the
-#: Mermaid themes to render. The combined stylesheet of the `system` theme
-#: switches palettes through `@media (prefers-color-scheme)`; the separate
-#: light and dark variants exist because that media query cannot be forced
-#: against the operating system preference. Mermaid bakes its colors into
-#: the SVG, so the `system` theme needs one diagram per palette. The words
-#: of the `color-scheme` field also name the code-color files
-#: (`syntax-light.css`, `syntax-dark.css`), so a new word needs a new file.
-HTML_THEMES: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "light": ("github-markdown-light.css", "light", ("default",)),
-    "dark": ("github-markdown-dark.css", "dark", ("dark",)),
-    "system": ("github-markdown.css", "light dark", ("default", "dark")),
+#: variant to inline, and the `color-scheme` declaration for `:root`. The
+#: combined stylesheet of the `system` theme switches palettes through
+#: `@media (prefers-color-scheme)`; the separate light and dark variants
+#: exist because that media query cannot be forced against the operating
+#: system preference. Mermaid bakes its colors into the SVG, so the
+#: `system` theme needs one diagram per palette. The words of the
+#: `color-scheme` field name the palettes for the code-color files and for
+#: `MERMAID_LOOKS`, so a new word needs a new file and a new entry in each
+#: look.
+HTML_THEMES: dict[str, tuple[str, str]] = {
+    "light": ("github-markdown-light.css", "light"),
+    "dark": ("github-markdown-dark.css", "dark"),
+    "system": ("github-markdown.css", "light dark"),
+}
+
+#: The Mermaid looks a document can pick with the `mermaid-look` front-matter
+#: key. Each key is also the `look` that renderknecht sends to `mmdc`. The
+#: inner keys are the words of the `color-scheme` field of :data:`HTML_THEMES`,
+#: and each maps to the Mermaid theme that the diagram gets for that palette.
+#: Every look must name a theme for every palette word, because
+#: `embed_diagrams_html()` looks up one theme per palette.
+MERMAID_LOOKS: dict[str, dict[str, str]] = {
+    "classic": {"light": "default", "dark": "dark"},
 }
 
 #: The theme a document gets when its front matter names none.
@@ -56,7 +67,7 @@ def syntax_stylesheet(theme: str) -> str:
     :returns: The CSS text for the theme, without trailing newline.
     :raises KeyError: if `theme` is not a key of :data:`HTML_THEMES`.
     """
-    _, color_scheme, _ = HTML_THEMES[theme]
+    _, color_scheme = HTML_THEMES[theme]
     base, *dark_override = (
         (_RESOURCES / f"syntax-{palette}.css").read_text().rstrip("\n") for palette in color_scheme.split()
     )
@@ -131,7 +142,7 @@ def determine_pandoc_html_arguments(metadata: YAMLMetadata, theme: str = DEFAULT
     :raises KeyError: if `theme` is not a key of :data:`HTML_THEMES`.
     """
     pandoc_options: list = (metadata or {}).get("pandoc-options", [])
-    stylesheet, color_scheme, _ = HTML_THEMES[theme]
+    stylesheet, color_scheme = HTML_THEMES[theme]
 
     pandoc_args = [
         "pandoc",
