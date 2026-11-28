@@ -36,6 +36,16 @@ $endif$
       margin: 0 auto;
       padding: 45px;
     }
+    /* pandoc's highlighting CSS sets each code line to a line height of
+       1.25, and github-markdown-css uses 1.45 for code blocks. Blank lines
+       need a fixed height, because an empty inline-block line has none, so
+       the height follows the same value. */
+    .markdown-body pre > code.sourceCode > span {
+      line-height: 1.45;
+    }
+    .markdown-body pre > code.sourceCode > span:empty {
+      height: 1.45em;
+    }
     @media (max-width: 767px) {
       .markdown-body {
         padding: 15px;
