@@ -18,6 +18,7 @@ from yaml import SafeLoader
 from ..util.pandoc_wrapper import (
     DEFAULT_HTML_THEME,
     HTML_THEMES,
+    MERMAID_LOOKS,
     determine_pandoc_html_arguments,
 )
 from . import pandoc
@@ -133,8 +134,8 @@ def embed_diagrams_html(markdown: str, theme: str) -> tuple[str, dict[str, str]]
     the markdown as data URLs instead of temporary files, so the exported
     HTML keeps working after the process and its temporary directory are
     gone. GraphViz and PlantUML always render their own SVG palette; Mermaid
-    renders one SVG per Mermaid theme that :data:`HTML_THEMES` names for the
-    active document theme, with its colors baked in.
+    renders one SVG per Mermaid theme that :data:`MERMAID_LOOKS` names for
+    the palettes of the active document theme, with its colors baked in.
 
     :param markdown: Markdown to process.
     :param theme: One of the keys of :data:`HTML_THEMES`.
@@ -144,7 +145,8 @@ def embed_diagrams_html(markdown: str, theme: str) -> tuple[str, dict[str, str]]
         post-processing in :func:`embed_dark_variants` consumes it.
     :raises subprocess.CalledProcessError: if a diagram command fails.
     """
-    _, _, mermaid_themes = HTML_THEMES[theme]
+    _, color_scheme = HTML_THEMES[theme]
+    mermaid_themes = [MERMAID_LOOKS["classic"][palette] for palette in color_scheme.split()]
     dark_variants: dict[str, str] = {}
 
     def replace(match: re.Match) -> str:
