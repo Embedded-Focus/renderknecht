@@ -454,8 +454,20 @@ def test_render_mermaid_svg_passes_theme_config_to_mmdc(run: MagicMock) -> None:
     assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", "dark") == "<svg>diagram</svg>"
 
     command = run.call_args.args[0]
-    assert configs == [{"theme": "dark"}]
+    assert [config["theme"] for config in configs] == ["dark"]
     assert command[command.index("-o") + 1].endswith(".svg")
+
+
+@patch("renderknecht.renderers.pandoc.subprocess.run")
+@pytest.mark.parametrize("theme", ["default", "dark"])
+def test_render_mermaid_svg_requests_classic_look(run: MagicMock, theme: str) -> None:
+    """Mermaid 12 defaults to the neo look, whose shadow and gradients look inverted on a dark page."""
+    configs: list[dict] = []
+    _fake_mmdc_svg(run, configs)
+
+    pandoc.render_mermaid_svg("graph TD\n  A-->B\n", theme)
+
+    assert [config["look"] for config in configs] == ["classic"]
 
 
 @patch("renderknecht.renderers.pandoc.subprocess.run")

@@ -270,11 +270,13 @@ preamble sets a default and the document's own key wins.
 The HTML export renders Mermaid as SVG, not as PDF. It embeds every diagram as
 a `data:image/svg+xml;base64` URL, so the page works after the container is
 gone. The SVGs are rendered with `-b transparent`, so the page color shows
-through behind the diagram. With `theme: system`, it renders each Mermaid
-diagram twice, once per palette, and wraps the two images in a `<picture>`
-element. The browser picks the palette. The README tells the user how to bump
-the vendored CSS; the exact versions, URLs and checksums live in
-`github-markdown-css-VENDORED.md`.
+through behind the diagram. They also use the classic look (`"look": "classic"`
+in the mmdc config). Mermaid 12 defaults most diagram types to the neo look,
+and its shadow and gradient borders look inverted with the `dark` theme. With
+`theme: system`, it renders each Mermaid diagram twice, once per palette, and
+wraps the two images in a `<picture>` element. The browser picks the palette.
+The README tells the user how to bump the vendored CSS; the exact versions,
+URLs and checksums live in `github-markdown-css-VENDORED.md`.
 
 The HTML export sets `--syntax-highlighting=pygments`, so pandoc writes the
 code tokens as `<span>` elements and puts the pygments colors into the page.
