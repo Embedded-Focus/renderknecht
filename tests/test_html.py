@@ -295,13 +295,34 @@ PANDOC_TOKEN_CLASSES = frozenset(
 )
 
 
+def _strip_comments(css: str) -> str:
+    """Return the CSS without its comments.
+
+    The header comment of each code-color file names classes such as
+    `code span.kw`. A test that searches the raw text counts them as rules.
+    """
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
 def test_syntax_stylesheets_color_every_token_class() -> None:
     """Each file must name every class, so no pygments color leaks onto a dark page."""
     resources = importlib.resources.files("renderknecht") / "resources"
     for name in ("syntax-light.css", "syntax-dark.css"):
-        css = (resources / name).read_text()
+        css = _strip_comments((resources / name).read_text())
         classes = set(re.findall(r"span\.([a-z]{2})\b", css))
         assert classes == PANDOC_TOKEN_CLASSES, name
+
+
+@pytest.mark.parametrize("palette", ["light", "dark"])
+def test_syntax_stylesheets_reset_weight_and_style_for_every_class(palette: str) -> None:
+    """The pygments rules make some tokens bold or italic, and GitHub shows none of them that way."""
+    resources = importlib.resources.files("renderknecht") / "resources"
+    css = _strip_comments((resources / f"syntax-{palette}.css").read_text())
+    reset: set[str] = set()
+    for selector, body in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+        if "font-weight: normal" in body and "font-style: normal" in body:
+            reset |= set(re.findall(r"span\.([a-z]{2})\b", selector))
+    assert reset == PANDOC_TOKEN_CLASSES
 
 
 @pytest.mark.parametrize("palette", ["light", "dark"])
