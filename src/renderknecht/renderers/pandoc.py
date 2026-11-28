@@ -758,6 +758,9 @@ def render_mermaid_svg(markup: str, theme: str = "default") -> str:
     matches the page when both use the same palette. The SVG has a transparent
     background, so the page color of the active theme shows through.
 
+    The diagram uses the classic look. A document can still pick another look
+    in its own Mermaid configuration, for example ``%%{init: {"look": "neo"}}%%``.
+
     :param markup: Mermaid source code.
     :param theme: Mermaid initialize theme name.
     :returns: The diagram as an SVG document.
@@ -765,7 +768,13 @@ def render_mermaid_svg(markup: str, theme: str = "default") -> str:
     :raises subprocess.CalledProcessError: if mmdc rejects the input, for example
         on invalid Mermaid syntax.
     """
-    return _run_mmdc(markup, ".svg", {"theme": theme}, background="transparent").decode("utf-8")
+    # Mermaid 12 defaults flowcharts and most other diagram types to the "neo"
+    # look. The neo look adds a light-gray drop shadow and gradient borders
+    # that the "dark" theme does not adjust, so the dark variant looks
+    # inverted on a dark page. A top-level "look" in the initialize config
+    # beats the per-diagram default, and a document's own directive beats both.
+    config = {"theme": theme, "look": "classic"}
+    return _run_mmdc(markup, ".svg", config, background="transparent").decode("utf-8")
 
 
 def _puppeteer_config() -> Path | None:
