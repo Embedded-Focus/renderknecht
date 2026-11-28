@@ -579,6 +579,14 @@ def test_template_keeps_pandoc_essentials() -> None:
     assert "$math$" in template
 
 
+def test_template_matches_github_code_line_height() -> None:
+    """pandoc's line height for highlighted code differs from the one of github-markdown-css."""
+    template = (pandoc._RESOURCES / "html-template.html").read_text()
+    assert ".markdown-body pre > code.sourceCode > span {" in template
+    assert "line-height: 1.45;" in template
+    assert "height: 1.45em;" in template
+
+
 def test_vendored_stylesheets_are_bundled_and_licensed() -> None:
     for name in ("github-markdown.css", "github-markdown-light.css", "github-markdown-dark.css"):
         css = pandoc._RESOURCES / name
