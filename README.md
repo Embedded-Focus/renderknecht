@@ -4,7 +4,7 @@
 
 # Renderknecht
 
-*Render Markdown files into polished PDFs with pandoc and Eisvogel.*
+*Render Markdown files into polished PDFs and standalone HTML pages.*
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/Embedded-Focus/renderknecht/actions/workflows/ci.yml/badge.svg)](https://github.com/Embedded-Focus/renderknecht/actions/workflows/ci.yml)
@@ -18,6 +18,7 @@
 [![Last commit](https://img.shields.io/github/last-commit/Embedded-Focus/renderknecht?logo=github)](https://github.com/Embedded-Focus/renderknecht/commits/main)
 
 **[Quick Start](#quick-start)** ·
+**[HTML Export](#html-export)** ·
 **[Per-user Resources](#per-user-resources)** ·
 **[Markdown Front Matter](#markdown-front-matter)** ·
 **[Diagrams](#diagrams)** ·
@@ -27,8 +28,10 @@
 
 </div>
 
-Renders Markdown files into beautiful PDFs via [pandoc](https://pandoc.org/) and the
+Renders Markdown files into PDFs via [pandoc](https://pandoc.org/) and the
 [eisvogel](https://github.com/Wandmalfarbe/pandoc-latex-template) LaTeX template.
+The `--format html` option produces a standalone HTML page instead, see
+[HTML export](#html-export).
 
 All tooling (pandoc, LaTeX, graphviz, and Chromium for Mermaid) runs inside a
 container. You need nothing on your machine beyond podman.
@@ -339,8 +342,9 @@ diagram, so a broken browser stops the build.
 
 ## Diagrams
 
-A fenced code block in `graphviz`, `plantuml` or `mermaid` produces a diagram in the PDF.
-Renderknecht renders the block instead of printing it as code:
+A fenced code block in `graphviz`, `plantuml` or `mermaid` produces a diagram in the
+PDF and in the HTML export. Renderknecht renders the block instead of printing it as
+code:
 
 `````markdown
 ```graphviz [The holy hand grenade]
@@ -412,7 +416,8 @@ podman compose up
 
 Starts HedgeDoc, PlantUML, Caddy, and the renderknecht web service. The renderknecht
 service auto-detects whether it is running in render mode (stdin pipe) or serve mode
-(no stdin / detached).
+(no stdin / detached). The web service renders PDFs only. For the HTML export, use
+`renderknecht-wrapper --format html` on the host.
 
 The HedgeDoc uploads volume is shared with the renderknecht service, so images
 uploaded to HedgeDoc are embedded in the PDF automatically — no additional
