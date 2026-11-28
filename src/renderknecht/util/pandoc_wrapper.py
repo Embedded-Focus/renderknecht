@@ -51,7 +51,7 @@ MERMAID_LOOKS: dict[str, dict[str, str]] = {
 }
 
 #: The Mermaid look a document gets when its front matter names none.
-DEFAULT_MERMAID_LOOK = "neo"
+DEFAULT_MERMAID_LOOK = "classic"
 
 #: The theme a document gets when its front matter names none.
 DEFAULT_HTML_THEME = "system"

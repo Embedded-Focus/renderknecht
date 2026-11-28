@@ -104,15 +104,17 @@ A document picks the drawing style of the Mermaid diagrams with the
 
 ```yaml
 ---
-mermaid-look: neo   # neo (default) or classic
+mermaid-look: classic   # classic (default) or neo
 ---
 ```
 
-`neo` draws the diagrams with Mermaid's neo look and its matching `neo` and
-`neo-dark` themes. `classic` gives the older classic look with the `default`
-and `dark` themes. A single diagram can still choose its own look with a
-directive, for example `%%{init: {"look": "classic"}}%%`. The PDF export
-ignores `mermaid-look`.
+`classic` draws the diagrams with Mermaid's classic look and the `default` and
+`dark` themes. `neo` uses Mermaid's newer neo look with its matching `neo` and
+`neo-dark` themes. Mermaid applies the neo look unevenly: flowcharts, class
+and state diagrams get gradient borders and shadows, but sequence diagrams
+only get rounder corners and look almost classic. A single diagram can still
+choose its own look with a directive, for example
+`%%{init: {"look": "neo"}}%%`. The PDF export ignores `mermaid-look`.
 
 To set a default for all your documents, put `theme` and `mermaid-look` in
 your `~/.config/renderknecht/preamble.yaml`. The document's own keys win.
