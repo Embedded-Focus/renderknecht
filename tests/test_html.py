@@ -66,6 +66,12 @@ def _theme(document: str) -> str:
     return html.resolve_theme(metadata)
 
 
+def _mermaid_look(document: str) -> str:
+    """Resolve the Mermaid look the way the renderer does: from the merged metadata."""
+    _, metadata = html.prepare_markdown_html(document)
+    return html.resolve_mermaid_look(metadata)
+
+
 def test_resolve_theme_defaults_to_system() -> None:
     os.environ["PREAMBLE_YAML"] = "/dev/null"
     assert _theme("# Hello\n") == "system"
@@ -113,6 +119,46 @@ def test_resolve_theme_document_overrides_preamble_theme(tmp_path: Path) -> None
     preamble.write_text("theme: dark\n")
     os.environ["PREAMBLE_YAML"] = str(preamble)
     assert _theme("---\ntheme: light\n---\n# Hello\n") == "light"
+
+
+def test_resolve_mermaid_look_defaults_to_neo() -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    assert _mermaid_look("# Hello\n") == "neo"
+    assert _mermaid_look("---\ntitle: x\n---\n# Hello\n") == "neo"
+
+
+@pytest.mark.parametrize("look", ["neo", "classic"])
+def test_resolve_mermaid_look_reads_front_matter_key(look: str) -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    assert _mermaid_look(f"---\nmermaid-look: {look}\n---\n# Hello\n") == look
+
+
+def test_resolve_mermaid_look_treats_null_as_default() -> None:
+    """A missing key and an explicit null both mean the default look."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    assert _mermaid_look("# Hello\n") == "neo"
+    assert _mermaid_look("---\nmermaid-look: null\n---\n# Hello\n") == "neo"
+
+
+def test_resolve_mermaid_look_rejects_unknown_look() -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    with pytest.raises(html.UnsupportedMermaidLookError, match="Unsupported mermaid-look"):
+        _mermaid_look("---\nmermaid-look: sketchy\n---\n# Hello\n")
+
+
+def test_resolve_mermaid_look_rejects_non_string_look() -> None:
+    """A look value that is not a string must fail the render."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    with pytest.raises(html.UnsupportedMermaidLookError, match="Unsupported mermaid-look"):
+        _mermaid_look("---\nmermaid-look: [neo]\n---\n# Hello\n")
+
+
+def test_resolve_mermaid_look_document_overrides_preamble_look(tmp_path: Path) -> None:
+    """The document's `mermaid-look` wins over the preamble's."""
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("mermaid-look: classic\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+    assert _mermaid_look("---\nmermaid-look: neo\n---\n# Hello\n") == "neo"
 
 
 def test_prepare_markdown_html_drops_latex_metadata() -> None:
@@ -406,7 +452,7 @@ def test_embed_diagrams_html_encodes_graphviz_as_data_url() -> None:
     rendered = MagicMock(return_value="<svg>graph</svg>")
     with patch.dict(pandoc.TOOLS, {"graphviz": pandoc.Tool(rendered, ".svg")}):
         markdown, dark_variants = html.embed_diagrams_html(
-            "```graphviz [A figure|{#fig:x}]\ndigraph { a -> b }\n```\n", "system"
+            "```graphviz [A figure|{#fig:x}]\ndigraph { a -> b }\n```\n", "system", "classic"
         )
 
     assert dark_variants == {}
@@ -417,9 +463,11 @@ def test_embed_diagrams_html_encodes_graphviz_as_data_url() -> None:
 
 def test_embed_diagrams_html_renders_one_mermaid_svg_for_fixed_themes() -> None:
     with patch.object(pandoc, "render_mermaid_svg", return_value="<svg>m</svg>") as render:
-        markdown, dark_variants = html.embed_diagrams_html("```mermaid\ngraph TD\n  A-->B\n```\n", "dark")
+        markdown, dark_variants = html.embed_diagrams_html(
+            "```mermaid\ngraph TD\n  A-->B\n```\n", "dark", "classic"
+        )
 
-    render.assert_called_once_with("graph TD\n  A-->B\n", "dark")
+    render.assert_called_once_with("graph TD\n  A-->B\n", "dark", look="classic")
     # The fence regex leaves the newline behind the closing fence in place.
     assert markdown == f"\n![]({html._data_url('<svg>m</svg>')})\n"
     assert dark_variants == {}
@@ -427,11 +475,28 @@ def test_embed_diagrams_html_renders_one_mermaid_svg_for_fixed_themes() -> None:
 
 def test_embed_diagrams_html_renders_both_mermaid_variants_for_system() -> None:
     svgs = {"default": "<svg>light</svg>", "dark": "<svg>dark</svg>"}
-    with patch.object(pandoc, "render_mermaid_svg", side_effect=lambda markup, theme: svgs[theme]):
-        _, dark_variants = html.embed_diagrams_html("```mermaid\ngraph TD\n  A-->B\n```\n", "system")
+    with patch.object(pandoc, "render_mermaid_svg", side_effect=lambda markup, theme, look: svgs[theme]):
+        _, dark_variants = html.embed_diagrams_html(
+            "```mermaid\ngraph TD\n  A-->B\n```\n", "system", "classic"
+        )
 
     light_url = html._data_url("<svg>light</svg>")
     assert dark_variants == {light_url: html._data_url("<svg>dark</svg>")}
+
+
+def test_embed_diagrams_html_uses_neo_themes_for_system() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_svg(markup: str, theme: str, look: str) -> str:
+        calls.append((theme, look))
+        return f"<svg>{theme}</svg>"
+
+    with patch.object(pandoc, "render_mermaid_svg", side_effect=fake_svg):
+        _, dark_variants = html.embed_diagrams_html("```mermaid\ngraph TD\n  A-->B\n```\n", "system", "neo")
+
+    assert calls == [("neo", "neo"), ("neo-dark", "neo")]
+    light_url = html._data_url("<svg>neo</svg>")
+    assert dark_variants == {light_url: html._data_url("<svg>neo-dark</svg>")}
 
 
 def test_embed_dark_variants_wraps_mermaid_image_in_picture() -> None:
@@ -460,7 +525,7 @@ def test_render_mermaid_svg_passes_theme_config_to_mmdc(run: MagicMock) -> None:
     configs: list[dict] = []
     _fake_mmdc_svg(run, configs)
 
-    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", "dark") == "<svg>diagram</svg>"
+    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", "dark", look="classic") == "<svg>diagram</svg>"
 
     command = run.call_args.args[0]
     assert [config["theme"] for config in configs] == ["dark"]
@@ -468,15 +533,18 @@ def test_render_mermaid_svg_passes_theme_config_to_mmdc(run: MagicMock) -> None:
 
 
 @patch("renderknecht.renderers.pandoc.subprocess.run")
-@pytest.mark.parametrize("theme", ["default", "dark"])
-def test_render_mermaid_svg_requests_classic_look(run: MagicMock, theme: str) -> None:
-    """Mermaid 12 defaults to the neo look, whose shadow and gradients look inverted on a dark page."""
+@pytest.mark.parametrize(
+    ("theme", "look"),
+    [("default", "classic"), ("dark", "classic"), ("neo", "neo"), ("neo-dark", "neo")],
+)
+def test_render_mermaid_svg_sends_the_look_to_mmdc(run: MagicMock, theme: str, look: str) -> None:
+    """The theme and the look ride in the initialize config file given to mmdc."""
     configs: list[dict] = []
     _fake_mmdc_svg(run, configs)
 
-    pandoc.render_mermaid_svg("graph TD\n  A-->B\n", theme)
+    pandoc.render_mermaid_svg("graph TD\n  A-->B\n", theme, look=look)
 
-    assert [config["look"] for config in configs] == ["classic"]
+    assert configs == [{"theme": theme, "look": look}]
 
 
 @patch("renderknecht.renderers.pandoc.subprocess.run")
@@ -484,7 +552,7 @@ def test_render_mermaid_svg_requests_transparent_background(run: MagicMock) -> N
     """mmdc writes its default white background into the SVG; the page color must show through instead."""
     _fake_mmdc_svg(run)
 
-    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n") == "<svg>diagram</svg>"
+    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", look="classic") == "<svg>diagram</svg>"
 
     command = run.call_args.args[0]
     assert command[command.index("-b") + 1] == "transparent"
@@ -496,15 +564,15 @@ def test_render_mermaid_svg_lets_mermaid_args_override_background(run: MagicMock
     os.environ["MERMAID_ARGS"] = "-b red"
     _fake_mmdc_svg(run)
 
-    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n") == "<svg>diagram</svg>"
+    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", look="classic") == "<svg>diagram</svg>"
 
     command = run.call_args.args[0]
     assert command.index("red") > command.index("transparent")
 
 
 def test_render_markdown_html_runs_the_pipeline_and_wraps_dark_variants() -> None:
-    light = html._data_url("<svg>default</svg>")
-    dark = html._data_url("<svg>dark</svg>")
+    light = html._data_url("<svg>neo</svg>")
+    dark = html._data_url("<svg>neo-dark</svg>")
     rendered_html = f'<figure><img src="{light}" alt="d" /><figcaption>d</figcaption></figure>'
     processes: list = []
 
@@ -521,7 +589,9 @@ def test_render_markdown_html_runs_the_pipeline_and_wraps_dark_variants() -> Non
             return rendered_html.encode(), b""
 
     with (
-        patch.object(pandoc, "render_mermaid_svg", side_effect=lambda markup, theme: f"<svg>{theme}</svg>"),
+        patch.object(
+            pandoc, "render_mermaid_svg", side_effect=lambda markup, theme, look: f"<svg>{theme}</svg>"
+        ),
         patch("renderknecht.renderers.html.subprocess.Popen", side_effect=FakeProcess),
     ):
         result = html.render_markdown_html("```mermaid\ngraph TD\n  A-->B\n```\n")
@@ -675,3 +745,15 @@ def test_cli_html_rejects_unknown_theme_with_nonzero_exit(
     assert exc.value.code == 1
     assert capsysbinary.readouterr().out == b""
     assert "banana" in caplog.text
+
+
+def test_cli_html_rejects_unknown_mermaid_look_with_nonzero_exit(
+    monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An unsupported front-matter look fails the render, without stdout output."""
+    monkeypatch.setattr("sys.argv", ["renderknecht", "--format", "html", "---\nmermaid-look: sketchy\n---\n"])
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 1
+    assert capsysbinary.readouterr().out == b""
+    assert "sketchy" in caplog.text

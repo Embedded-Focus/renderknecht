@@ -47,7 +47,11 @@ HTML_THEMES: dict[str, tuple[str, str]] = {
 #: `embed_diagrams_html()` looks up one theme per palette.
 MERMAID_LOOKS: dict[str, dict[str, str]] = {
     "classic": {"light": "default", "dark": "dark"},
+    "neo": {"light": "neo", "dark": "neo-dark"},
 }
+
+#: The Mermaid look a document gets when its front matter names none.
+DEFAULT_MERMAID_LOOK = "neo"
 
 #: The theme a document gets when its front matter names none.
 DEFAULT_HTML_THEME = "system"

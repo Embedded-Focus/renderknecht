@@ -99,16 +99,29 @@ theme: system   # light, dark or system (default)
   rendered once per palette and the browser picks between them.
 - `light` and `dark` pin the page to one palette.
 
-To set a default for all your documents, put `theme` in your
-`~/.config/renderknecht/preamble.yaml`. The document's own `theme` key wins.
+A document picks the drawing style of the Mermaid diagrams with the
+`mermaid-look` front-matter key:
+
+```yaml
+---
+mermaid-look: neo   # neo (default) or classic
+---
+```
+
+`neo` draws the diagrams with Mermaid's neo look and its matching `neo` and
+`neo-dark` themes. `classic` gives the older classic look with the `default`
+and `dark` themes. A single diagram can still choose its own look with a
+directive, for example `%%{init: {"look": "classic"}}%%`. The PDF export
+ignores `mermaid-look`.
+
+To set a default for all your documents, put `theme` and `mermaid-look` in
+your `~/.config/renderknecht/preamble.yaml`. The document's own keys win.
 A document without any front matter gets the preamble too.
 
 GraphViz and PlantUML diagrams keep their own baked-in colors and read best on
 a light page. The HTML export renders Mermaid diagrams as SVG on a transparent
 background, so the page color shows through; the PDF export keeps its PDF
-output. HTML diagrams use Mermaid's classic look, because the newer neo look
-renders badly in dark mode. A diagram can still ask for the neo look itself,
-for example with `%%{init: {"look": "neo"}}%%`. Code blocks get the GitHub code
+output. Code blocks get the GitHub code
 colors of the active theme. A block needs a language name after the fence, for
 example `` ```lua ``. LaTeX-specific front matter (header includes, fonts,
 title pages) does not apply to HTML and is ignored.
