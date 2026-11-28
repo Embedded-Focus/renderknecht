@@ -22,6 +22,24 @@ def provide_env() -> Iterator[None]:
     os.environ.update(orig_env)
 
 
+def _fake_mmdc_svg(run: MagicMock, configs: list[dict] | None = None) -> None:
+    """Act like mmdc and write an SVG to the path after `-o`.
+
+    :param run: The patched `subprocess.run`.
+    :param configs: If not None, receives the parsed `-c` config of each
+        call. The config file is in a temporary directory that is gone when
+        `_run_mmdc` returns, so the fake reads it during the call.
+    """
+
+    def write_svg(command: list[str], **kwargs: object) -> MagicMock:
+        if configs is not None:
+            configs.append(json.loads(Path(command[command.index("-c") + 1]).read_text()))
+        Path(command[command.index("-o") + 1]).write_bytes(b"<svg>diagram</svg>")
+        return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+    run.side_effect = write_svg
+
+
 pytestmark = pytest.mark.usefixtures("provide_env")
 
 
@@ -410,15 +428,7 @@ def test_embed_dark_variants_ignores_other_images() -> None:
 def test_render_mermaid_svg_passes_theme_config_to_mmdc(run: MagicMock) -> None:
     """The Mermaid theme rides in the initialize config file given to mmdc."""
     configs: list[dict] = []
-
-    def write_svg(command: list[str], **kwargs: object) -> MagicMock:
-        # The config file lives in a temporary directory that is gone when
-        # _run_mmdc returns, so read it while the command runs.
-        configs.append(json.loads(Path(command[command.index("-c") + 1]).read_text()))
-        Path(command[command.index("-o") + 1]).write_bytes(b"<svg>diagram</svg>")
-        return MagicMock(returncode=0, stdout=b"", stderr=b"")
-
-    run.side_effect = write_svg
+    _fake_mmdc_svg(run, configs)
 
     assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n", "dark") == "<svg>diagram</svg>"
 
@@ -430,12 +440,7 @@ def test_render_mermaid_svg_passes_theme_config_to_mmdc(run: MagicMock) -> None:
 @patch("renderknecht.renderers.pandoc.subprocess.run")
 def test_render_mermaid_svg_requests_transparent_background(run: MagicMock) -> None:
     """mmdc writes its default white background into the SVG; the page color must show through instead."""
-
-    def write_svg(command: list[str], **kwargs: object) -> MagicMock:
-        Path(command[command.index("-o") + 1]).write_bytes(b"<svg>diagram</svg>")
-        return MagicMock(returncode=0, stdout=b"", stderr=b"")
-
-    run.side_effect = write_svg
+    _fake_mmdc_svg(run)
 
     assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n") == "<svg>diagram</svg>"
 
@@ -447,12 +452,7 @@ def test_render_mermaid_svg_requests_transparent_background(run: MagicMock) -> N
 def test_render_mermaid_svg_lets_mermaid_args_override_background(run: MagicMock) -> None:
     """A user can set their own canvas color through MERMAID_ARGS, because the last -b wins."""
     os.environ["MERMAID_ARGS"] = "-b red"
-
-    def write_svg(command: list[str], **kwargs: object) -> MagicMock:
-        Path(command[command.index("-o") + 1]).write_bytes(b"<svg>diagram</svg>")
-        return MagicMock(returncode=0, stdout=b"", stderr=b"")
-
-    run.side_effect = write_svg
+    _fake_mmdc_svg(run)
 
     assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n") == "<svg>diagram</svg>"
 
