@@ -121,10 +121,10 @@ def test_resolve_theme_document_overrides_preamble_theme(tmp_path: Path) -> None
     assert _theme("---\ntheme: light\n---\n# Hello\n") == "light"
 
 
-def test_resolve_mermaid_look_defaults_to_neo() -> None:
+def test_resolve_mermaid_look_defaults_to_classic() -> None:
     os.environ["PREAMBLE_YAML"] = "/dev/null"
-    assert _mermaid_look("# Hello\n") == "neo"
-    assert _mermaid_look("---\ntitle: x\n---\n# Hello\n") == "neo"
+    assert _mermaid_look("# Hello\n") == "classic"
+    assert _mermaid_look("---\ntitle: x\n---\n# Hello\n") == "classic"
 
 
 @pytest.mark.parametrize("look", ["neo", "classic"])
@@ -136,8 +136,8 @@ def test_resolve_mermaid_look_reads_front_matter_key(look: str) -> None:
 def test_resolve_mermaid_look_treats_null_as_default() -> None:
     """A missing key and an explicit null both mean the default look."""
     os.environ["PREAMBLE_YAML"] = "/dev/null"
-    assert _mermaid_look("# Hello\n") == "neo"
-    assert _mermaid_look("---\nmermaid-look: null\n---\n# Hello\n") == "neo"
+    assert _mermaid_look("# Hello\n") == "classic"
+    assert _mermaid_look("---\nmermaid-look: null\n---\n# Hello\n") == "classic"
 
 
 def test_resolve_mermaid_look_rejects_unknown_look() -> None:
@@ -571,8 +571,8 @@ def test_render_mermaid_svg_lets_mermaid_args_override_background(run: MagicMock
 
 
 def test_render_markdown_html_runs_the_pipeline_and_wraps_dark_variants() -> None:
-    light = html._data_url("<svg>neo</svg>")
-    dark = html._data_url("<svg>neo-dark</svg>")
+    light = html._data_url("<svg>default</svg>")
+    dark = html._data_url("<svg>dark</svg>")
     rendered_html = f'<figure><img src="{light}" alt="d" /><figcaption>d</figcaption></figure>'
     processes: list = []
 

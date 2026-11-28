@@ -271,7 +271,7 @@ The HTML export renders Mermaid as SVG, not as PDF. It embeds every diagram as
 a `data:image/svg+xml;base64` URL, so the page works after the container is
 gone. The SVGs are rendered with `-b transparent`, so the page color shows
 through behind the diagram. `MERMAID_LOOKS` in `util/pandoc_wrapper.py` maps
-each look to one Mermaid theme per palette, and `neo` is the default. The
+each look to one Mermaid theme per palette, and `classic` is the default. The
 look is always sent to `mmdc` in the config file, because some diagram types
 have no look default of their own and fall back to `classic`. With
 `theme: system`, it renders each Mermaid diagram twice, once per palette, and
