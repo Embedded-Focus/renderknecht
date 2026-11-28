@@ -615,6 +615,15 @@ graph TD
 
 
 @patch("renderknecht.renderers.pandoc.subprocess.run")
+def test_render_mermaid_pdf_keeps_default_background(run: MagicMock) -> None:
+    """mmdc applies -b to SVG output only, so the PDF path must not send a background."""
+    _fake_mmdc(run)
+
+    assert pandoc.render_mermaid("graph TD\n  A-->B\n").startswith(b"%PDF-")
+    assert "-b" not in run.call_args.args[0]
+
+
+@patch("renderknecht.renderers.pandoc.subprocess.run")
 def test_render_mermaid_passes_puppeteer_config(run: MagicMock) -> None:
     """renderknecht passes the no-sandbox puppeteer configuration from the image to mmdc."""
     config = Path(tempfile.gettempdir()) / "renderknecht-test-puppeteer.json"

@@ -322,6 +322,39 @@ def test_render_mermaid_svg_passes_theme_config_to_mmdc(run: MagicMock) -> None:
     assert command[command.index("-o") + 1].endswith(".svg")
 
 
+@patch("renderknecht.renderers.pandoc.subprocess.run")
+def test_render_mermaid_svg_requests_transparent_background(run: MagicMock) -> None:
+    """mmdc writes its default white background into the SVG; the page color must show through instead."""
+
+    def write_svg(command: list[str], **kwargs: object) -> MagicMock:
+        Path(command[command.index("-o") + 1]).write_bytes(b"<svg>diagram</svg>")
+        return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+    run.side_effect = write_svg
+
+    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n") == "<svg>diagram</svg>"
+
+    command = run.call_args.args[0]
+    assert command[command.index("-b") + 1] == "transparent"
+
+
+@patch("renderknecht.renderers.pandoc.subprocess.run")
+def test_render_mermaid_svg_lets_mermaid_args_override_background(run: MagicMock) -> None:
+    """A user can set their own canvas color through MERMAID_ARGS, because the last -b wins."""
+    os.environ["MERMAID_ARGS"] = "-b red"
+
+    def write_svg(command: list[str], **kwargs: object) -> MagicMock:
+        Path(command[command.index("-o") + 1]).write_bytes(b"<svg>diagram</svg>")
+        return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+    run.side_effect = write_svg
+
+    assert pandoc.render_mermaid_svg("graph TD\n  A-->B\n") == "<svg>diagram</svg>"
+
+    command = run.call_args.args[0]
+    assert command.index("red") > command.index("transparent")
+
+
 def test_render_markdown_html_runs_the_pipeline_and_wraps_dark_variants() -> None:
     light = html._data_url("<svg>default</svg>")
     dark = html._data_url("<svg>dark</svg>")
