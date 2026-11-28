@@ -29,7 +29,9 @@ def pdf_engine() -> str:
 #: switches palettes through `@media (prefers-color-scheme)`; the separate
 #: light and dark variants exist because that media query cannot be forced
 #: against the operating system preference. Mermaid bakes its colors into
-#: the SVG, so the `system` theme needs one diagram per palette.
+#: the SVG, so the `system` theme needs one diagram per palette. The words
+#: of the `color-scheme` field also name the code-color files
+#: (`syntax-light.css`, `syntax-dark.css`), so a new word needs a new file.
 HTML_THEMES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "light": ("github-markdown-light.css", "light", ("default",)),
     "dark": ("github-markdown-dark.css", "dark", ("dark",)),
@@ -44,25 +46,24 @@ def syntax_stylesheet(theme: str) -> str:
     """Return the code-color stylesheet for an HTML export theme.
 
     The returned CSS overrides the colors that pandoc inlines for its pygments
-    token markup with the GitHub code palette of the theme. The `system` theme
-    gets the light palette plus the dark palette inside a
-    `@media (prefers-color-scheme: dark)` block, because a stylesheet cannot
-    select on the browser's screen mode otherwise. That is the same switch the
-    vendored `github-markdown.css` uses.
+    token markup with the GitHub code palette of the theme. Each word of the
+    theme's `color-scheme` value picks one palette file, `syntax-<word>.css`.
+    A second word goes into a `@media (prefers-color-scheme: dark)` block,
+    because a stylesheet cannot select on the browser's screen mode otherwise.
+    That is the same switch the vendored `github-markdown.css` uses.
 
     :param theme: One of :data:`HTML_THEMES`.
     :returns: The CSS text for the theme, without trailing newline.
     :raises KeyError: if `theme` is not a key of :data:`HTML_THEMES`.
     """
-    HTML_THEMES[theme]  # Raise for an unknown theme before returning anything.
-    light = (_RESOURCES / "syntax-light.css").read_text().rstrip("\n")
-    if theme == "dark":
-        return (_RESOURCES / "syntax-dark.css").read_text().rstrip("\n")
-    if theme == "system":
-        dark = (_RESOURCES / "syntax-dark.css").read_text().rstrip("\n")
-        indented = "".join(f"  {line}\n" for line in dark.splitlines())
-        return f"{light}\n@media (prefers-color-scheme: dark) {{\n{indented}}}"
-    return light
+    _, color_scheme, _ = HTML_THEMES[theme]
+    base, *dark_override = (
+        (_RESOURCES / f"syntax-{palette}.css").read_text().rstrip("\n") for palette in color_scheme.split()
+    )
+    if not dark_override:
+        return base
+    indented = "".join(f"  {line}\n" for line in dark_override[0].splitlines())
+    return f"{base}\n@media (prefers-color-scheme: dark) {{\n{indented}}}"
 
 
 def determine_pandoc_arguments(metadata: YAMLMetadata) -> list[str]:
