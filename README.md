@@ -104,9 +104,12 @@ To set a default for all your documents, put `theme` in your
 A document without any front matter gets the preamble too.
 
 GraphViz and PlantUML diagrams keep their own baked-in colors and read best on
-a light page. The HTML export renders Mermaid diagrams as SVG; the PDF export
-keeps its PDF output. LaTeX-specific front matter (header includes, fonts,
-title pages) does not apply to HTML and is ignored.
+a light page. The HTML export renders Mermaid diagrams as SVG on a transparent
+background, so the page color shows through; the PDF export keeps its PDF
+output. Code blocks get the GitHub code colors of the active theme. A block
+needs a language name after the fence, for example `` ```lua ``. LaTeX-specific
+front matter (header includes, fonts, title pages) does not apply to HTML and
+is ignored.
 
 ## Per-user resources
 
@@ -454,12 +457,6 @@ RENDERKNECHT_IMAGE=renderknecht:dev renderknecht-wrapper < input.md > output.pdf
 
 These items are known and open. None of them blocks a render today.
 
-- **Colors for code in the HTML export.** The HTML export writes code blocks
-  without colors (`<pre class="python"><code>`), because the renderer passes
-  `--syntax-highlighting=idiomatic` to pandoc. The PDF export is not affected.
-  One way is pandoc's own highlighting, with one style for the light and one
-  for the dark theme. This decision waits for a manual review of the HTML
-  pages.
 - **PlantUML in render mode.** The PlantUML server exists only in the compose
   stack, so `renderknecht-wrapper` cannot render `plantuml` blocks. Java and
   `plantuml.jar` in the image would fix this, but they make the image larger.

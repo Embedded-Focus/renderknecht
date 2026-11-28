@@ -40,6 +40,31 @@ HTML_THEMES: dict[str, tuple[str, str, tuple[str, ...]]] = {
 DEFAULT_HTML_THEME = "system"
 
 
+def syntax_stylesheet(theme: str) -> str:
+    """Return the code-color stylesheet for an HTML export theme.
+
+    The returned CSS overrides the colors that pandoc inlines for its pygments
+    token markup with the GitHub code palette of the theme. The `system` theme
+    gets the light palette plus the dark palette inside a
+    `@media (prefers-color-scheme: dark)` block, because a stylesheet cannot
+    select on the browser's screen mode otherwise. That is the same switch the
+    vendored `github-markdown.css` uses.
+
+    :param theme: One of :data:`HTML_THEMES`.
+    :returns: The CSS text for the theme, without trailing newline.
+    :raises KeyError: if `theme` is not a key of :data:`HTML_THEMES`.
+    """
+    HTML_THEMES[theme]  # Raise for an unknown theme before returning anything.
+    light = (_RESOURCES / "syntax-light.css").read_text().rstrip("\n")
+    if theme == "dark":
+        return (_RESOURCES / "syntax-dark.css").read_text().rstrip("\n")
+    if theme == "system":
+        dark = (_RESOURCES / "syntax-dark.css").read_text().rstrip("\n")
+        indented = "".join(f"  {line}\n" for line in dark.splitlines())
+        return f"{light}\n@media (prefers-color-scheme: dark) {{\n{indented}}}"
+    return light
+
+
 def determine_pandoc_arguments(metadata: YAMLMetadata) -> list[str]:
     pandoc_options: list = (metadata or {}).get("pandoc-options", [])
 
@@ -95,7 +120,8 @@ def determine_pandoc_html_arguments(metadata: YAMLMetadata, theme: str = DEFAULT
     citations, but drops everything that only the LaTeX path consumes: the
     Eisvogel template, the pdf engine, the ascii-code lua filter and the
     pandoc-latex-environment filter. The bundled github-markdown-css variant
-    for `theme` is inlined through the `stylesheet` template variable.
+    for `theme` and the code colors for the theme are inlined through the
+    `stylesheet` template variable.
 
     :param metadata: Document metadata with the `pandoc-options` entries.
     :param theme: One of :data:`HTML_THEMES`. The caller validates the value
@@ -123,8 +149,12 @@ def determine_pandoc_html_arguments(metadata: YAMLMetadata, theme: str = DEFAULT
         "--variable",
         f"color-scheme:{color_scheme}",
         "--variable",
-        f"stylesheet:{(_RESOURCES / stylesheet).read_text()}",
-        "--syntax-highlighting=idiomatic",
+        f"stylesheet:{(_RESOURCES / stylesheet).read_text()}{syntax_stylesheet(theme)}",
+        # pygments makes pandoc mark up the code tokens with span classes;
+        # syntax_stylesheet() replaces its colors with the GitHub palette of
+        # the theme. "idiomatic" would leave the markup to a JavaScript
+        # highlighter, and the page carries no JavaScript.
+        "--syntax-highlighting=pygments",
         "--figure-caption-position=below",
         "--table-caption-position=below",
     ]
