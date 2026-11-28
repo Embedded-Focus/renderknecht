@@ -290,13 +290,13 @@ does not match.
 | Base image | `debian:trixie-slim` | image digest in the `FROM` line |
 | apt packages | one snapshot date | `SNAPSHOT_DATE` |
 | graphviz, librsvg, python3 | exact versions | version suffix on each package |
-| uv | 0.13.6 | `UV_VERSION`, `UV_SHA256` |
-| pandoc | 3.12.1 | `PANDOC_VERSION`, `PANDOC_SHA256` |
-| pandoc-crossref | 0.3.26 | `PANDOC_CROSSREF_VERSION`, `PANDOC_CROSSREF_SHA256` |
+| uv | 0.13.10 | `UV_VERSION`, `UV_SHA256` |
+| pandoc | 3.14 | `PANDOC_VERSION`, `PANDOC_SHA256` |
+| pandoc-crossref | 0.3.26b | `PANDOC_CROSSREF_VERSION`, `PANDOC_CROSSREF_SHA256` |
 | Eisvogel template | 3.5.1 | `EISVOGEL_VERSION`, `EISVOGEL_SHA256` |
-| Node.js | 26.12.1 | `NODE_VERSION`, `NODE_SHA256` |
-| mermaid-cli | 12.0.0 | `MERMAID_CLI_VERSION` |
-| mermaid | 12.2.0 | `MERMAID_VERSION` |
+| Node.js | 26.13.1 | `NODE_VERSION`, `NODE_SHA256` |
+| mermaid-cli | 12.2.0 | `MERMAID_CLI_VERSION` |
+| mermaid | 12.4.0 | `MERMAID_VERSION` |
 | TeX Live | 2024 (tlnet-final), packages from docker/texlive-packages.txt | `TEXLIVE_REPOSITORY`, `TEXLIVE_INSTALLER_SHA256`, `TEXLIVE_TLPDB_SHA256` |
 | github-markdown-css | 5.9.0 | vendored under `src/renderknecht/resources/`, see `github-markdown-css-VENDORED.md` |
 
@@ -333,8 +333,8 @@ once a font family is set, so the renderer loads Source Code Pro itself. Code
 snippets therefore stay in Source Code Pro in every render. The typeface is the same,
 so documents look the same as before.
 
-The newest mermaid-cli release is 12.0.0. It asks for `mermaid ^12.0.0`, so the image
-installs mermaid 12.2.0 next to it. A test makes sure that `mmdc` loads that copy. The
+The newest mermaid-cli release is 12.2.0. It asks for `mermaid ^12.2.0`, so the image
+installs mermaid 12.4.0 next to it. A test makes sure that `mmdc` loads that copy. The
 npm packages carry no checksum in the Dockerfile, and npm picks the newest build of each
 one. npm makes sure that each package it downloads is intact. The set of npm packages is
 still not fixed.
