@@ -250,8 +250,8 @@ type.
 - `MERMAID_ARGS` passes extra arguments to `mmdc`. The image ships
   `/etc/renderknecht/puppeteer.json`, which sets `--no-sandbox`, because Chromium
   runs as root inside the container.
-- mermaid-cli 12.0.0 is the newest CLI release. It asks for `mermaid ^12.0.0`, so the
-  image installs mermaid 12.2.0 next to it. A test makes sure that `mmdc` loads that
+- mermaid-cli 12.2.0 is the newest CLI release. It asks for `mermaid ^12.2.0`, so the
+  image installs mermaid 12.4.0 next to it. A test makes sure that `mmdc` loads that
   copy. If npm puts another copy in a nested folder, the build stops. `mmdc` loads
   that copy instead of the pinned one.
 - The image build renders one diagram with `mmdc`. If `mmdc` cannot render it, the build
