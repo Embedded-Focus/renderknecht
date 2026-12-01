@@ -678,6 +678,21 @@ def test_template_matches_github_code_line_height() -> None:
     assert "height: 1.45em;" in template
 
 
+def test_template_layout_block_comes_after_the_vendored_stylesheet() -> None:
+    """The reading column must win the cascade against github-markdown-css.
+
+    The vendored stylesheet styles ``.markdown-body`` too and resets
+    ``margin`` to 0. Same specificity, so source order decides: when the
+    template's layout block sits before ``$stylesheet$``, the column loses
+    ``margin: 0 auto`` and pins to the left edge.
+    """
+    template = (pandoc._RESOURCES / "html-template.html").read_text()
+    layout = template.index("margin: 0 auto;")
+    stylesheet = template.index("$stylesheet$")
+    vendored_reset = template.index(".markdown-body {", stylesheet)
+    assert layout > vendored_reset
+
+
 def test_vendored_stylesheets_are_bundled_and_licensed() -> None:
     for name in ("github-markdown.css", "github-markdown-light.css", "github-markdown-dark.css"):
         css = pandoc._RESOURCES / name

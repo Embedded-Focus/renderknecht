@@ -27,6 +27,15 @@ $endif$
       /* Canvas follows the color scheme that :root declares above. */
       background-color: Canvas;
     }
+  </style>
+  <style>
+$stylesheet$
+  </style>
+  <!-- The layout block comes after the vendored stylesheet, so its rules
+       win the cascade: github-markdown-css also styles .markdown-body and
+       would otherwise reset margin to 0 and pin the column to the left
+       edge. -->
+  <style>
     /* Reading column, per the github-markdown-css usage notes: GitHub uses
        980px width and 45px padding, and 15px padding for mobile. */
     .markdown-body {
@@ -51,9 +60,6 @@ $endif$
         padding: 15px;
       }
     }
-  </style>
-  <style>
-$stylesheet$
   </style>
 $for(header-includes)$
   $header-includes$
