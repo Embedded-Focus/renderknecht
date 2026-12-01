@@ -153,7 +153,7 @@ RUN wget -q -O /tmp/node.tar.xz "https://nodejs.org/dist/${NODE_VERSION}/node-${
 # mermaid-cli renders a Mermaid diagram with Chromium and writes a PDF. We do not
 # use SVG, because librsvg cannot convert Mermaid SVG. See renderers/pandoc.py.
 #
-# mermaid-cli asks for mermaid ^12.0.0. This step asks for mermaid 12.2.0 as well, so
+# mermaid-cli asks for mermaid ^12.2.0. This step asks for mermaid 12.4.0 as well, so
 # npm installs that version at the global root. If npm puts another copy under
 # mermaid-cli, the build stops. mmdc loads that copy instead of the pinned one.
 #
