@@ -12,6 +12,7 @@ in
   # https://devenv.sh/packages/
   packages = [
     pkgs.git
+    pkgs.git-absorb
     pkgs.age
     pkgs.sops
     uvs.uv
