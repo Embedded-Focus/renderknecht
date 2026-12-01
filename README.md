@@ -84,8 +84,9 @@ diagrams are embedded in the file.
 
 The HTML export turns a Markdown document into a standalone HTML5 page styled
 with the vendored [github-markdown-css](https://github.com/sindresorhus/github-markdown-css).
-The reading column is centered and capped at 980 pixels; wide tables and long
-code blocks scroll. The page renders offline, without CDN, fonts or JavaScript.
+The reading column is centered and capped at 1280 pixels, GitHub's page
+container width; wide tables and long code blocks scroll. The page renders
+offline, without CDN, fonts or JavaScript.
 
 A document picks its color theme with the `theme` front-matter key:
 

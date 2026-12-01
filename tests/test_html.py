@@ -691,6 +691,9 @@ def test_template_layout_block_comes_after_the_vendored_stylesheet() -> None:
     stylesheet = template.index("$stylesheet$")
     vendored_reset = template.index(".markdown-body {", stylesheet)
     assert layout > vendored_reset
+    # GitHub's page container width: the column stays fluid below it, so the
+    # cap decides how much horizontal space a wide window uses.
+    assert "max-width: 1280px;" in template
 
 
 def test_vendored_stylesheets_are_bundled_and_licensed() -> None:
