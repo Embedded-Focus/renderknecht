@@ -115,6 +115,13 @@ column fills the window. A window that is narrower than the maximum width
 makes the column narrower too. Any other value stops the export with an
 error.
 
+Mermaid labels in the HTML export use Arial. The renderer measures each
+label with Liberation Sans, which has the same character widths, so the
+label fits into its box in the browser. A reader without Arial or Liberation
+Sans gets the default sans-serif font of the browser, and a long label can
+lose its last characters. A `fontFamily` in a Mermaid directive of the
+document wins over the default and has the same risk.
+
 Diagrams and their captions are centered in the column. A Mermaid diagram
 keeps the size at which Mermaid drew it, so its labels match the size of the
 page text. It does not grow with a wider column. In a column that is

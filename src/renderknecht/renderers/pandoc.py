@@ -748,6 +748,20 @@ def render_mermaid(markup: str) -> bytes:
     return _run_mmdc(markup, ".pdf", None)
 
 
+#: The font of the Mermaid labels in the HTML export. Mermaid measures each
+#: label in the Chrome of the container and writes a box of that width into
+#: the SVG. The browser of the reader draws the label again, with its own
+#: fonts, and cuts off the text that does not fit into the box. Mermaid's
+#: default font list starts with Trebuchet MS and Verdana. The container has
+#: neither, but most readers have one of them, so the labels got wider than
+#: their boxes. Liberation Sans, which the image installs, has the same
+#: character widths as Arial, and Windows, macOS and iOS ship Arial. So a
+#: label gets the same width in the container and in most browsers. The
+#: names carry no quotes, because Mermaid also writes the value into style
+#: attributes that use double quotes.
+MERMAID_HTML_FONT_FAMILY = "Arial, Liberation Sans, sans-serif"
+
+
 def render_mermaid_svg(markup: str, theme: str, *, look: str) -> str:
     """Render a Mermaid block to an SVG with the named Mermaid theme and look.
 
@@ -763,6 +777,10 @@ def render_mermaid_svg(markup: str, theme: str, *, look: str) -> str:
     ``classic``. A document can still pick another look in its own Mermaid
     configuration, for example ``%%{init: {"look": "classic"}}%%``.
 
+    The labels use :data:`MERMAID_HTML_FONT_FAMILY`, so that the text fits
+    into its box in the browser of the reader too. A document that sets its
+    own `fontFamily` in a directive loses that protection.
+
     :param markup: Mermaid source code.
     :param theme: Mermaid initialize theme name.
     :param look: Mermaid look name, a key of
@@ -775,7 +793,15 @@ def render_mermaid_svg(markup: str, theme: str, *, look: str) -> str:
     # The look always rides in the initialize config. Some diagram types have
     # no look default of their own and fall back to `classic`. A directive
     # inside the document, e.g. `%%{init: ...}%%`, still wins over the config.
-    config = {"theme": theme, "look": look}
+    # Mermaid has a top-level font key and a theme variable for the font.
+    # The config sets both, so the font applies whichever one a diagram
+    # type reads.
+    config = {
+        "theme": theme,
+        "look": look,
+        "fontFamily": MERMAID_HTML_FONT_FAMILY,
+        "themeVariables": {"fontFamily": MERMAID_HTML_FONT_FAMILY},
+    }
     return _run_mmdc(markup, ".svg", config, background="transparent").decode("utf-8")
 
 

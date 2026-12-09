@@ -596,7 +596,26 @@ def test_render_mermaid_svg_sends_the_look_to_mmdc(run: MagicMock, theme: str, l
 
     pandoc.render_mermaid_svg("graph TD\n  A-->B\n", theme, look=look)
 
-    assert configs == [{"theme": theme, "look": look}]
+    assert [(config["theme"], config["look"]) for config in configs] == [(theme, look)]
+
+
+@patch("renderknecht.renderers.pandoc.subprocess.run")
+def test_render_mermaid_svg_uses_a_font_with_arial_widths(run: MagicMock) -> None:
+    """Mermaid sizes each label box for the font of the container.
+
+    Readers must draw the label with a font of the same widths, or the
+    browser cuts off the end of the text.
+    """
+    configs: list[dict] = []
+    _fake_mmdc_svg(run, configs)
+
+    pandoc.render_mermaid_svg("graph TD\n  A-->B\n", "default", look="classic")
+
+    font = pandoc.MERMAID_HTML_FONT_FAMILY
+    assert font.startswith("Arial, Liberation Sans")
+    assert '"' not in font
+    assert configs[0]["fontFamily"] == font
+    assert configs[0]["themeVariables"] == {"fontFamily": font}
 
 
 @patch("renderknecht.renderers.pandoc.subprocess.run")

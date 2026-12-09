@@ -280,7 +280,13 @@ gone. The SVGs are rendered with `-b transparent`, so the page color shows
 through behind the diagram. Mermaid writes `width="100%"` on the SVG root,
 which makes the browser stretch the image to the column width.
 `fix_mermaid_svg_size` in `renderers/html.py` replaces that width with the
-`viewBox` size, so the diagram keeps its drawn size. The template centers
+`viewBox` size, so the diagram keeps its drawn size. Mermaid measures each
+label in the Chrome of the container and writes a box of that width into
+the SVG. The browser cuts off a label whose font is wider than the font that
+Mermaid measured. For this reason, `MERMAID_HTML_FONT_FAMILY` in
+`renderers/pandoc.py` sets Arial, and the image measures it with the
+metric-compatible Liberation Sans. If you remove `fonts-liberation` from the
+image, labels get cut off again. The template centers
 the diagrams with the selector `img[src^="data:image/svg+xml"]`. If the
 diagrams stop being SVG data URLs, change that selector too. `MERMAID_LOOKS` in `util/pandoc_wrapper.py` maps
 each look to one Mermaid theme per palette, and `classic` is the default. The
