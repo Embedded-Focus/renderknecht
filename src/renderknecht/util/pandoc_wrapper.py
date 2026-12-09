@@ -56,6 +56,11 @@ DEFAULT_MERMAID_LOOK = "classic"
 #: The theme a document gets when its front matter names none.
 DEFAULT_HTML_THEME = "system"
 
+#: The CSS `max-width` of the HTML reading column when neither the document
+#: nor the preamble sets `content-width`. It is the page container width
+#: that GitHub uses.
+DEFAULT_CONTENT_WIDTH = "1280px"
+
 
 def syntax_stylesheet(theme: str) -> str:
     """Return the code-color stylesheet for an HTML export theme.
@@ -128,7 +133,11 @@ def determine_pandoc_arguments(metadata: YAMLMetadata) -> list[str]:
     return pandoc_args
 
 
-def determine_pandoc_html_arguments(metadata: YAMLMetadata, theme: str = DEFAULT_HTML_THEME) -> list[str]:
+def determine_pandoc_html_arguments(
+    metadata: YAMLMetadata,
+    theme: str = DEFAULT_HTML_THEME,
+    content_width: str = DEFAULT_CONTENT_WIDTH,
+) -> list[str]:
     """Build the pandoc command for the standalone HTML export.
 
     The command keeps the PDF path's Markdown dialect (plus task lists), its
@@ -142,6 +151,9 @@ def determine_pandoc_html_arguments(metadata: YAMLMetadata, theme: str = DEFAULT
     :param metadata: Document metadata with the `pandoc-options` entries.
     :param theme: One of :data:`HTML_THEMES`. The caller validates the value
         and raises for an unknown one.
+    :param content_width: CSS `max-width` of the reading column. The
+        template puts the value into the stylesheet without escaping, so it
+        must come from :func:`renderknecht.renderers.html.resolve_content_width`.
     :returns: The pandoc argument list for the HTML writer.
     :raises KeyError: if `theme` is not a key of :data:`HTML_THEMES`.
     """
@@ -164,6 +176,8 @@ def determine_pandoc_html_arguments(metadata: YAMLMetadata, theme: str = DEFAULT
         "document-css=false",
         "--variable",
         f"color-scheme:{color_scheme}",
+        "--variable",
+        f"content-width:{content_width}",
         "--variable",
         f"stylesheet:{(_RESOURCES / stylesheet).read_text()}{syntax_stylesheet(theme)}",
         # pygments makes pandoc mark up the code tokens with span classes;

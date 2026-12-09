@@ -267,6 +267,13 @@ default document CSS with `-M document-css=false`, because that CSS narrows the
 page to 36em. `resolve_theme` reads the merged metadata, so a `theme` in the
 preamble sets a default and the document's own key wins.
 
+The `content-width` key sets the maximum width of the reading column. The
+default is `DEFAULT_CONTENT_WIDTH` (`1280px`) in `util/pandoc_wrapper.py`.
+`resolve_content_width` in `renderers/html.py` accepts a positive number
+(pixels), `none`, or a number with one CSS unit, and nothing else. The
+template puts the value into the CSS without escaping, so keep the check
+strict.
+
 The HTML export renders Mermaid as SVG, not as PDF. It embeds every diagram as
 a `data:image/svg+xml;base64` URL, so the page works after the container is
 gone. The SVGs are rendered with `-b transparent`, so the page color shows

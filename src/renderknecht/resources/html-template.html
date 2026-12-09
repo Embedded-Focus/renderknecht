@@ -36,12 +36,14 @@ $stylesheet$
        would otherwise reset margin to 0 and pin the column to the left
        edge. -->
   <style>
-    /* Reading column, like GitHub's file view: fluid below the 1280px
-       container cap of the Primer layout, and 15px padding for mobile. */
+    /* Reading column, like the file view of GitHub. The column fills the
+       window up to its maximum width, and gets 15px padding on mobile. The
+       maximum width comes from the `content-width` front-matter key. The
+       default is 1280px, the container width of the Primer layout. */
     .markdown-body {
       box-sizing: border-box;
       min-width: 200px;
-      max-width: 1280px;
+      max-width: $content-width$;
       margin: 0 auto;
       padding: 45px;
     }

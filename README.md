@@ -84,9 +84,9 @@ diagrams are embedded in the file.
 
 The HTML export turns a Markdown document into a standalone HTML5 page styled
 with the vendored [github-markdown-css](https://github.com/sindresorhus/github-markdown-css).
-The reading column is centered and capped at 1280 pixels, GitHub's page
-container width; wide tables and long code blocks scroll. The page renders
-offline, without CDN, fonts or JavaScript.
+The reading column is centered. By default, its maximum width is 1280
+pixels, the page container width of GitHub. Wide tables and long code
+blocks scroll. The page renders offline, without CDN, fonts or JavaScript.
 
 A document picks its color theme with the `theme` front-matter key:
 
@@ -99,6 +99,21 @@ theme: system   # light, dark or system (default)
 - `system` follows the browser's light/dark preference. Mermaid diagrams are
   rendered once per palette and the browser picks between them.
 - `light` and `dark` pin the page to one palette.
+
+A document sets the maximum width of the reading column with the
+`content-width` front-matter key:
+
+```yaml
+---
+content-width: 60em   # 1280px (default), 900, 60em, 80ch, 90%, none, ...
+---
+```
+
+A number without a unit is a width in pixels. A width with a unit uses one of
+`px`, `em`, `rem`, `ch`, `vw` or `%`. `none` removes the maximum width, so the
+column fills the window. A window that is narrower than the maximum width
+makes the column narrower too. Any other value stops the export with an
+error.
 
 A document picks the drawing style of the Mermaid diagrams with the
 `mermaid-look` front-matter key:
@@ -117,9 +132,10 @@ only get rounder corners and look almost classic. A single diagram can still
 choose its own look with a directive, for example
 `%%{init: {"look": "neo"}}%%`. The PDF export ignores `mermaid-look`.
 
-To set a default for all your documents, put `theme` and `mermaid-look` in
-your `~/.config/renderknecht/preamble.yaml`. The document's own keys win.
-A document without any front matter gets the preamble too.
+To set a default for all your documents, put `theme`, `mermaid-look` and
+`content-width` in your `~/.config/renderknecht/preamble.yaml`. The
+document's own keys win. A document without any front matter gets the
+preamble too.
 
 GraphViz and PlantUML diagrams keep their own baked-in colors and read best on
 a light page. The HTML export renders Mermaid diagrams as SVG on a transparent

@@ -16,6 +16,7 @@ import yaml
 from yaml import SafeLoader
 
 from ..util.pandoc_wrapper import (
+    DEFAULT_CONTENT_WIDTH,
     DEFAULT_HTML_THEME,
     DEFAULT_MERMAID_LOOK,
     HTML_THEMES,
@@ -56,6 +57,18 @@ class UnsupportedThemeError(ValueError):
 
 class UnsupportedMermaidLookError(ValueError):
     """The document names a `mermaid-look` that :data:`MERMAID_LOOKS` does not have."""
+
+
+class UnsupportedContentWidthError(ValueError):
+    """The document or the preamble sets a `content-width` that :func:`resolve_content_width` refuses."""
+
+
+#: A CSS length for `content-width`: one decimal number and one unit, and
+#: nothing else. The pattern also matches zero, so the caller rejects that.
+#: The template puts the value into the stylesheet without escaping. For this
+#: reason, the pattern must not let through a character that ends the CSS
+#: rule, for example `;` or `}`.
+_CONTENT_WIDTH = re.compile(r"(\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ch|vw|%)")
 
 
 def resolve_theme(metadata: dict) -> str:
@@ -100,6 +113,41 @@ def resolve_mermaid_look(metadata: dict) -> str:
         known = ", ".join(sorted(MERMAID_LOOKS))
         raise UnsupportedMermaidLookError(f"Unsupported mermaid-look: {look!r}. Choose one of: {known}")
     return look
+
+
+def resolve_content_width(metadata: dict) -> str:
+    """Return the maximum width of the HTML reading column that `content-width` picks.
+
+    Pass the metadata from :func:`prepare_markdown_html`, so that a
+    `content-width` in the preamble applies and the document's own key wins
+    over it. A missing key or a null value gives the default width. A
+    positive number is a width in pixels. A string must be `none` (no
+    maximum width) or a positive number with one of the units `px`, `em`,
+    `rem`, `ch`, `vw` or `%`. Spaces around the string do not matter.
+
+    :param metadata: Merged preamble and document metadata.
+    :returns: A value for the CSS `max-width` property that is safe to put
+        into the stylesheet without escaping.
+    :raises UnsupportedContentWidthError: if the value is a bool, a list, a
+        number that is not positive, or any other string.
+    """
+    width = metadata.get("content-width")
+    if width is None:
+        return DEFAULT_CONTENT_WIDTH
+    # YAML reads `true` as a bool, and bool is a subclass of int. Without the
+    # bool check, `content-width: true` becomes a width of 1px.
+    if isinstance(width, int | float) and not isinstance(width, bool) and width > 0:
+        return f"{width}px"
+    if isinstance(width, str):
+        value = width.strip()
+        if value == "none":
+            return value
+        if (match := _CONTENT_WIDTH.fullmatch(value)) and float(match.group(1)) > 0:
+            return value
+    raise UnsupportedContentWidthError(
+        f"Unsupported content-width: {width!r}. Use a number of pixels, a length such as "
+        "'60em' or '90%' (units: px, em, rem, ch, vw, %), or 'none'"
+    )
 
 
 def _prepare_metadata(document_yaml: str) -> dict:
@@ -237,16 +285,19 @@ def render_markdown_html(markdown: str) -> bytes:
         unsupported `theme`.
     :raises UnsupportedMermaidLookError: if the document or the preamble names
         an unsupported `mermaid-look`.
+    :raises UnsupportedContentWidthError: if the document or the preamble
+        names an unsupported `content-width`.
     :raises subprocess.CalledProcessError: if pandoc or a diagram command
         fails.
     """
     markdown, metadata = prepare_markdown_html(markdown)
     theme = resolve_theme(metadata)
     look = resolve_mermaid_look(metadata)
+    content_width = resolve_content_width(metadata)
     markdown, dark_variants = embed_diagrams_html(markdown, theme, look)
     markdown = pandoc.append_references(markdown, metadata)
 
-    command = determine_pandoc_html_arguments(metadata, theme)
+    command = determine_pandoc_html_arguments(metadata, theme, content_width)
     process = subprocess.Popen(  # noqa: S603
         command,
         stdin=subprocess.PIPE,

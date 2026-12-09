@@ -652,6 +652,60 @@ def test_render_markdown_html_reports_pandoc_failures() -> None:
         html.render_markdown_html("# Hello\n")
 
 
+def _content_width(document: str) -> str:
+    """Resolve the content width the way the renderer does: from the merged metadata."""
+    _, metadata = html.prepare_markdown_html(document)
+    return html.resolve_content_width(metadata)
+
+
+def test_resolve_content_width_defaults_to_github_container_width() -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    assert _content_width("# Hello\n") == "1280px"
+    assert _content_width("---\ncontent-width: null\n---\n# Hello\n") == "1280px"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("900", "900px"),
+        ("1000.5", "1000.5px"),
+        ("60em", "60em"),
+        ("'42.5rem'", "42.5rem"),
+        ("80ch", "80ch"),
+        ("90%", "90%"),
+        ("95vw", "95vw"),
+        ("none", "none"),
+    ],
+)
+def test_resolve_content_width_reads_front_matter_key(value: str, expected: str) -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    assert _content_width(f"---\ncontent-width: {value}\n---\n# Hello\n") == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["0", "-5", "true", "wide", "0px", "'60'", "'60 em'", "10pt", "'1px; } body { color: red'", "[1, 2]"],
+)
+def test_resolve_content_width_rejects_unsupported_value(value: str) -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    with pytest.raises(html.UnsupportedContentWidthError):
+        _content_width(f"---\ncontent-width: {value}\n---\n# Hello\n")
+
+
+def test_resolve_content_width_document_overrides_preamble(tmp_path: Path) -> None:
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("content-width: 50em\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+    assert _content_width("# Hello\n") == "50em"
+    assert _content_width("---\ncontent-width: 70em\n---\n# Hello\n") == "70em"
+
+
+def test_html_arguments_pass_the_content_width() -> None:
+    command = pandoc_wrapper.determine_pandoc_html_arguments({}, "light", "60em")
+    assert command[command.index("content-width:60em") - 1] == "--variable"
+    assert "content-width:1280px" in pandoc_wrapper.determine_pandoc_html_arguments({})
+
+
 def test_render_markdown_html_rejects_unknown_theme() -> None:
     with pytest.raises(ValueError, match="banana"):
         html.render_markdown_html("---\ntheme: banana\n---\n# Hello\n")
@@ -691,9 +745,20 @@ def test_template_layout_block_comes_after_the_vendored_stylesheet() -> None:
     stylesheet = template.index("$stylesheet$")
     vendored_reset = template.index(".markdown-body {", stylesheet)
     assert layout > vendored_reset
-    # GitHub's page container width: the column stays fluid below it, so the
-    # cap decides how much horizontal space a wide window uses.
-    assert "max-width: 1280px;" in template
+    # A fixed number here would ignore the `content-width` front-matter key.
+    assert "max-width: $content-width$;" in template
+
+
+def test_cli_html_rejects_unsupported_content_width_with_nonzero_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    monkeypatch.setattr(
+        "sys.argv", ["renderknecht", "--format", "html", "---\ncontent-width: wide\n---\n# Hi\n"]
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        cli_main()
+    assert exit_info.value.code == 1
 
 
 def test_vendored_stylesheets_are_bundled_and_licensed() -> None:
