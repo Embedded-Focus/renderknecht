@@ -192,6 +192,56 @@ def prepare_markdown_html(markdown: str) -> tuple[str, dict]:
     return markdown[: match.start()] + enriched + markdown[match.end() :], metadata
 
 
+#: The start tag of the root element of an SVG document.
+_SVG_ROOT = re.compile(r"<svg\b[^>]*>")
+
+#: One attribute of an SVG start tag. Group 1 is the name. Group 2 holds a
+#: value in double quotes, group 3 a value in single quotes.
+_SVG_ATTRIBUTE = re.compile(r"""\s([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+def fix_mermaid_svg_size(svg: str) -> str:
+    """Give a Mermaid SVG the size at which Mermaid drew it.
+
+    Mermaid sets `width="100%"` on the root element and no height. Inside an
+    ``<img>``, such an SVG has an aspect ratio but no size of its own, so the
+    browser stretches it to the full width of the column. A diagram then
+    grows with the window, and its labels get much larger than the text
+    around it. This function replaces a missing or relative width with the
+    width of the `viewBox`, in pixels, and sets the matching height. The
+    browser then shows the diagram at its drawn size, where its labels match
+    the page text. The `max-width: 100%` rule of github-markdown-css still
+    makes it narrower in a narrow column.
+
+    :param svg: SVG document from Mermaid.
+    :returns: The SVG with a fixed width and height on its root element. The
+        SVG comes back unchanged if its root element already has a fixed
+        width, or has no `viewBox` with four numbers and a positive size.
+    """
+    root = _SVG_ROOT.search(svg)
+    if root is None:
+        return svg
+    tag = root.group(0)
+    attributes = {
+        m.group(1): m.group(2) if m.group(2) is not None else m.group(3) for m in _SVG_ATTRIBUTE.finditer(tag)
+    }
+    width = attributes.get("width")
+    if width is not None and not width.strip().endswith("%"):
+        return svg
+    # The viewBox is "min-x min-y width height", with spaces or commas.
+    box = re.split(r"[\s,]+", attributes.get("viewBox", "").strip())
+    try:
+        if len(box) != 4 or float(box[2]) <= 0 or float(box[3]) <= 0:
+            return svg
+    except ValueError:
+        return svg
+
+    # Drop the old size attributes, then add the fixed size behind `<svg`.
+    sized = _SVG_ATTRIBUTE.sub(lambda m: "" if m.group(1) in ("width", "height") else m.group(0), tag)
+    sized = f'<svg width="{box[2]}" height="{box[3]}"{sized[len("<svg") :]}'
+    return svg[: root.start()] + sized + svg[root.end() :]
+
+
 def _data_url(svg: str) -> str:
     """Encode an SVG document as a `data:image/svg+xml;base64` URL.
 
@@ -211,6 +261,8 @@ def embed_diagrams_html(markdown: str, theme: str, look: str) -> tuple[str, dict
     gone. GraphViz and PlantUML always render their own SVG palette; Mermaid
     renders one SVG per Mermaid theme that :data:`MERMAID_LOOKS` names for
     the palettes of the active document theme, with its colors baked in.
+    Each Mermaid SVG gets its drawn size through
+    :func:`fix_mermaid_svg_size`, so it does not grow with the column.
 
     :param markdown: Markdown to process.
     :param theme: One of the keys of :data:`HTML_THEMES`.
@@ -232,7 +284,7 @@ def embed_diagrams_html(markdown: str, theme: str, look: str) -> tuple[str, dict
         caption = match.group(3) if match.group(3) else ""
         if match.group(1) == "mermaid":
             svgs = [
-                pandoc.render_mermaid_svg(block_content, mermaid_theme, look=look)
+                fix_mermaid_svg_size(pandoc.render_mermaid_svg(block_content, mermaid_theme, look=look))
                 for mermaid_theme in mermaid_themes
             ]
             url = _data_url(svgs[0])

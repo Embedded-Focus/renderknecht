@@ -499,6 +499,58 @@ def test_embed_diagrams_html_uses_neo_themes_for_system() -> None:
     assert dark_variants == {light_url: html._data_url("<svg>neo-dark</svg>")}
 
 
+MERMAID_ROOT = (
+    '<svg id="my-svg" width="100%" xmlns="http://www.w3.org/2000/svg" class="flowchart" '
+    'style="max-width: 154.5px;" viewBox="-8 -8 154.5 278" role="graphics-document document">'
+)
+
+
+def test_fix_mermaid_svg_size_replaces_relative_width_with_viewbox_size() -> None:
+    svg = f'{MERMAID_ROOT}<g><text width="100%">A</text></g></svg>'
+
+    result = html.fix_mermaid_svg_size(svg)
+
+    assert result == (
+        '<svg width="154.5" height="278" id="my-svg" xmlns="http://www.w3.org/2000/svg" '
+        'class="flowchart" style="max-width: 154.5px;" viewBox="-8 -8 154.5 278" '
+        'role="graphics-document document"><g><text width="100%">A</text></g></svg>'
+    )
+
+
+def test_fix_mermaid_svg_size_adds_size_when_width_is_missing() -> None:
+    svg = "<?xml version='1.0'?>\n<svg viewBox='0,0,300,120' height='50%'><g/></svg>"
+
+    result = html.fix_mermaid_svg_size(svg)
+
+    assert (
+        result == "<?xml version='1.0'?>\n<svg width=\"300\" height=\"120\" viewBox='0,0,300,120'><g/></svg>"
+    )
+
+
+@pytest.mark.parametrize(
+    "svg",
+    [
+        '<svg width="500" viewBox="0 0 154 278"></svg>',
+        '<svg width="100%"></svg>',
+        '<svg width="100%" viewBox="0 0 154"></svg>',
+        '<svg width="100%" viewBox="0 0 0 278"></svg>',
+        '<svg width="100%" viewBox="0 0 wide 278"></svg>',
+        "<p>no svg</p>",
+    ],
+)
+def test_fix_mermaid_svg_size_keeps_svg_without_usable_size(svg: str) -> None:
+    assert html.fix_mermaid_svg_size(svg) == svg
+
+
+def test_embed_diagrams_html_gives_mermaid_svgs_their_drawn_size() -> None:
+    with patch.object(pandoc, "render_mermaid_svg", return_value=f"{MERMAID_ROOT}</svg>"):
+        markdown, _ = html.embed_diagrams_html("```mermaid\ngraph TD\n  A-->B\n```\n", "dark", "classic")
+
+    sized = html.fix_mermaid_svg_size(f"{MERMAID_ROOT}</svg>")
+    assert 'width="154.5"' in sized
+    assert markdown == f"\n![]({html._data_url(sized)})\n"
+
+
 def test_embed_dark_variants_wraps_mermaid_image_in_picture() -> None:
     light = html._data_url("<svg>light</svg>")
     dark = html._data_url("<svg>dark</svg>")

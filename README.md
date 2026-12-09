@@ -115,6 +115,12 @@ column fills the window. A window that is narrower than the maximum width
 makes the column narrower too. Any other value stops the export with an
 error.
 
+A Mermaid diagram keeps the size at which Mermaid drew it, so its labels
+match the size of the page text. It does not grow with a wider column. In a
+column that is narrower than the diagram, the diagram gets smaller. To make
+one diagram fill the column, give it a width, for example
+`` ```mermaid [Caption|width=100%] ``.
+
 A document picks the drawing style of the Mermaid diagrams with the
 `mermaid-look` front-matter key:
 
