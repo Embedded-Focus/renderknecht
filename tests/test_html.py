@@ -813,6 +813,16 @@ def test_cli_html_rejects_unsupported_content_width_with_nonzero_exit(
     assert exit_info.value.code == 1
 
 
+def test_template_centers_diagrams_by_their_data_url() -> None:
+    """The centering rules must find every diagram that embed_diagrams_html() writes."""
+    template = (pandoc._RESOURCES / "html-template.html").read_text()
+    prefix = html._data_url("<svg/>").split(",")[0].removesuffix(";base64")
+    assert prefix == "data:image/svg+xml"
+    rule = template.index(f'.markdown-body img[src^="{prefix}"] {{')
+    assert "margin-left: auto;" in template[rule : template.index("}", rule)]
+    assert f'.markdown-body figure:has(img[src^="{prefix}"]) > figcaption' in template
+
+
 def test_vendored_stylesheets_are_bundled_and_licensed() -> None:
     for name in ("github-markdown.css", "github-markdown-light.css", "github-markdown-dark.css"):
         css = pandoc._RESOURCES / name

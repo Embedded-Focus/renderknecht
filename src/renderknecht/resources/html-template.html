@@ -57,6 +57,19 @@ $stylesheet$
     .markdown-body pre > code.sourceCode > span:empty {
       height: 1.45em;
     }
+    /* Center the diagrams, with and without a caption. The selector finds
+       them by their source: embed_diagrams_html() embeds every diagram as
+       a data URL with an SVG, and images from the document are links to
+       files. The image must be a block, because auto margins center a
+       block and not an inline image. */
+    .markdown-body img[src^="data:image/svg+xml"] {
+      display: block;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    .markdown-body figure:has(img[src^="data:image/svg+xml"]) > figcaption {
+      text-align: center;
+    }
     @media (max-width: 767px) {
       .markdown-body {
         padding: 15px;
