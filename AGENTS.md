@@ -12,14 +12,22 @@ Used (minimum) versions can be found in pyproject.toml.
 - `src/renderknecht/`: main Python package (src layout)
   - `renderers/`: pandoc-based renderers — `pandoc.py` is the Markdown → PDF
     renderer (it lists the diagram tools in `TOOLS`), `html.py` is the
-    standalone HTML export
+    standalone HTML export, `weasyprint.py` is the opt-in WeasyPrint PDF
+    backend (it needs the locked `weasyprint` extra and imports the library
+    only when a render starts)
   - `util/`: utilities — YAML handling (`yaml.py`), pandoc argument builder (`pandoc_wrapper.py`)
+  - `web/`: Flask app (`__init__.py`) and the isolated WeasyPrint worker
+    process (`weasyprint_worker.py`) that the web route starts for its backend
   - `resources/`: bundled defaults — `preamble.yaml`, `authors.yaml`, `ieee.csl`, logo PDFs,
-    the HTML template (`html-template.html`), and the vendored
+    the HTML template (`html-template.html`), the print template and
+    stylesheet of the WeasyPrint backend (`pdf-template.html`, `print.css`),
+    and the vendored
     `github-markdown*.css` stylesheets with `github-markdown-css-VENDORED.md`
 - `src/renderknecht/podman_wrapper.py`: podman wrapper; exposes the `renderknecht-wrapper` CLI entry point
 - `tests/`: unit tests
-- `Dockerfile.renderknecht`: container image build
+- `Dockerfile.renderknecht`: container image build; the default (last) target
+  `runtime` is the LaTeX image, `runtime-weasyprint` is the slim image without
+  TeX that defaults to the WeasyPrint backend
 - `compose.yaml`: full stack (HedgeDoc + PlantUML + renderknecht + Caddy reverse proxy)
 - `entrypoint.sh`: auto-detects render mode (stdin pipe) vs serve mode (Flask)
 - `pyproject.toml`: project configuration and dependencies
@@ -211,6 +219,36 @@ CTAN ("Contained in" on the package page), add a line to
 package with both engines, and compare the PDFs. When the package belongs to an
 Eisvogel option, extend `docker/smoke-features.md` so the build keeps checking
 it.
+
+## WeasyPrint PDF backend
+
+`--pdf-backend weasyprint` renders the PDF through `renderers/weasyprint.py`.
+pandoc still does the Markdown-to-HTML conversion; WeasyPrint prints the
+result with `resources/pdf-template.html` and `resources/print.css`. The CLI
+flag wins over `PDF_BACKEND`, and the default backend stays LaTeX. The
+backend is an optional dependency (`[project.optional-dependencies]`); the
+renderer imports the library lazily and raises `MissingBackendError` with an
+install hint when it is absent.
+
+The print path reuses the HTML export's front-matter preparation
+(`prepare_markdown_html`) and the shared pandoc HTML arguments
+(`_common_html_arguments` in `util/pandoc_wrapper.py`). Diagrams become data
+URLs: GraphViz and PlantUML as SVG, Mermaid as PNG at print resolution
+(`MERMAID_PRINT_SCALE`), because WeasyPrint's SVG renderer drops
+`<foreignObject>` labels. `make_url_fetcher` denies remote fetches and,
+when `allowed_roots` is set, every local file outside those directories.
+
+The web route selects the backend from `PDF_BACKEND` only (no flag reaches
+it). The WeasyPrint job runs in `web/weasyprint_worker.py` as its own
+process: `RLIMIT_AS` memory limit (`WEASYPRINT_MEM_LIMIT`), wall-clock
+deadline (`WEASYPRINT_TIMEOUT`) enforced by the route with `killpg`, and the
+strict asset policy: uploads root only, no raw document HTML, and no
+`bibliography`/`csl` metadata keys.
+
+The `runtime-weasyprint` image target builds without TeX Live and Eisvogel
+and bakes in `PDF_BACKEND=weasyprint`. Its build-time smoke renders cover
+the CLI (Unicode, GraphViz, Mermaid, a relative image) and the worker with
+an upload.
 
 ## Diagram rendering
 
