@@ -45,3 +45,25 @@ def test_main_forwards_format_flag_to_the_container(
         main()
     cmd = mock_exec.call_args[0][1]
     assert cmd[-3:] == ["render", "--format", "html"]
+
+
+def test_main_passes_pdf_backend_env_into_the_container(
+    provide_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    os.environ["RENDERKNECHT_RUNTIME"] = "podman"
+    os.environ["PDF_BACKEND"] = "weasyprint"
+    monkeypatch.setattr(sys, "argv", ["renderknecht-wrapper"])
+    with patch("renderknecht.podman_wrapper.os.execvp") as mock_exec:
+        main()
+    cmd = mock_exec.call_args[0][1]
+    assert "PDF_BACKEND=weasyprint" in cmd
+
+
+def test_main_omits_pdf_backend_env_when_unset(provide_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    os.environ["RENDERKNECHT_RUNTIME"] = "podman"
+    os.environ.pop("PDF_BACKEND", None)
+    monkeypatch.setattr(sys, "argv", ["renderknecht-wrapper"])
+    with patch("renderknecht.podman_wrapper.os.execvp") as mock_exec:
+        main()
+    cmd = mock_exec.call_args[0][1]
+    assert not any(part.startswith("PDF_BACKEND=") for part in cmd)

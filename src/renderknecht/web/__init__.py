@@ -1,5 +1,7 @@
 import os
+import signal
 import subprocess
+import sys
 
 import flask
 import httpx
@@ -7,6 +9,84 @@ from flask import Flask
 
 from ..renderers import hugo, pandoc
 from ..util import yaml
+
+#: Wall-clock deadline of one WeasyPrint render, in seconds. The deadline
+#: covers the preparation and the conversion, because the worker process
+#: runs both. A render that runs longer is stopped, including the renderer
+#: subprocesses it started.
+DEFAULT_WEASYPRINT_TIMEOUT = 120
+
+#: Environment variable that overrides the render deadline in seconds.
+WEASYPRINT_TIMEOUT_ENV = "WEASYPRINT_TIMEOUT"
+
+#: The worker module of the WeasyPrint render. It runs in its own process,
+#: with its own memory limit and the web asset policy.
+WEASYPRINT_WORKER = "renderknecht.web.weasyprint_worker"
+
+
+def weasyprint_timeout() -> float:
+    """Return the wall-clock deadline of one WeasyPrint web render.
+
+    :returns: The deadline in seconds, `WEASYPRINT_TIMEOUT` from the
+        environment when set, else :data:`DEFAULT_WEASYPRINT_TIMEOUT`.
+    :raises ValueError: if the environment value is not a positive number.
+    """
+    value = os.environ.get(WEASYPRINT_TIMEOUT_ENV)
+    if value is None:
+        return DEFAULT_WEASYPRINT_TIMEOUT
+    timeout = float(value)
+    if timeout <= 0:
+        raise ValueError(f"{WEASYPRINT_TIMEOUT_ENV} must be a positive number of seconds, got {value!r}")
+    return timeout
+
+
+def _error_response(message: str, status: int) -> flask.Response:
+    """Build the controlled error response of the PDF route.
+
+    The message goes into the response body in plain text. It must not
+    carry details of the failed render; the diagnostics land in the server
+    log instead.
+
+    :param message: Short text that tells the client what happened.
+    :param status: HTTP status code of the response.
+    :returns: The Flask response.
+    """
+    return flask.make_response(message, status)
+
+
+def _render_weasyprint_job(markdown: str) -> bytes | None:
+    """Run the WeasyPrint render in an isolated worker process.
+
+    The worker gets its own process group and memory limit, so a broken or
+    hostile pad cannot hurt the web service. The wall-clock deadline comes
+    from :func:`weasyprint_timeout`; when it fires, the whole process group
+    dies, which stops pandoc and mmdc too.
+
+    :param markdown: The pad text.
+    :returns: The PDF bytes, or None when the render failed or ran past the
+        deadline. The diagnostics are in the server log.
+    """
+    timeout = weasyprint_timeout()
+    try:
+        process = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-m", WEASYPRINT_WORKER],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        stdout, stderr = process.communicate(input=markdown.encode("utf-8"), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # The worker started its own process group, so one signal reaches
+        # every renderer subprocess it left behind.
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        return None
+    if process.returncode != 0:
+        detail = stderr.decode(errors="replace").strip() or f"exit code {process.returncode}"
+        flask.current_app.logger.error("WeasyPrint render failed for a pad: %s", detail)
+        return None
+    return stdout
 
 
 def create_app() -> Flask:
@@ -22,7 +102,12 @@ def create_app() -> Flask:
             rsp = httpx.get(f"http://app:3000/{pad_id}/download")
             rsp.raise_for_status()
 
-            pdf = pandoc.render_markdown(rsp.text, tmp_files)
+            if os.environ.get("PDF_BACKEND") == "weasyprint":
+                pdf = _render_weasyprint_job(rsp.text)
+                if pdf is None:
+                    return _error_response("The PDF render failed. Check the server log for details.", 500)
+            else:
+                pdf = pandoc.render_markdown(rsp.text, tmp_files)
             response = flask.make_response(pdf, 200)
             response.headers["Content-Type"] = "application/pdf"
             return response

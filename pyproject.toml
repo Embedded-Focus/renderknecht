@@ -45,6 +45,11 @@ build-backend = "hatchling.build"
 renderknecht = "renderknecht.cli:main"
 renderknecht-wrapper = "renderknecht.podman_wrapper:main"
 
+[project.optional-dependencies]
+weasyprint = [
+    "weasyprint>=70.0",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/renderknecht"]
 artifacts = ["src/renderknecht/resources/*"]

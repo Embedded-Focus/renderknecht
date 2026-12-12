@@ -4,12 +4,20 @@ import sys
 from pathlib import Path
 
 _HELP = """\
-Usage: renderknecht-wrapper [--format {pdf,html}] < input.md > output
+Usage: renderknecht-wrapper [--format {pdf,html}] [--pdf-backend {latex,weasyprint}]
+                            < input.md > output
 
 Render a Markdown document inside the renderknecht container image.
 Reads from stdin, writes the rendered document to stdout. The default
-format is PDF. `--format html` produces a standalone HTML page instead;
-write it next to the input file, so relative image references resolve.
+format is PDF, and the default PDF backend is LaTeX. `--format html`
+produces a standalone HTML page instead; write it next to the input file,
+so relative image references resolve.
+
+The WeasyPrint PDF backend needs no TeX in the container. Choose it with
+`--pdf-backend weasyprint`, or set PDF_BACKEND=weasyprint for every
+render. The container image must carry the backend: the standard image
+carries both, the slim image (build target `runtime-weasyprint`) carries
+WeasyPrint only.
 
 All options after the image name pass through to the renderer, e.g.:
 
@@ -23,6 +31,8 @@ Environment variables:
   RENDERKNECHT_IMAGE    Image to use (default: renderknecht:latest)
   RENDERKNECHT_RUNTIME  Container runtime: 'podman' or 'docker'
                         (default: podman if available, else docker)
+  PDF_BACKEND           PDF backend for the container when the host sets
+                        it; the --pdf-backend flag wins over it
   XDG_CONFIG_HOME       Base for the user config dir (default: ~/.config)
 
 Resources (preamble.yaml, authors.yaml, logo PDFs) are read from
@@ -37,7 +47,9 @@ def main() -> None:
     Replaces the current process with the selected container runtime via
     os.execvp so stdin/stdout pass through without any wrapper overhead.
     Runtime is selected via RENDERKNECHT_RUNTIME; if unset, podman is
-    preferred over docker when both are available on PATH.
+    preferred over docker when both are available on PATH. The host value
+    of PDF_BACKEND travels into the container when set, so a deployment can
+    pick the PDF backend without repeating it on every call.
 
     :raises FileNotFoundError: if no supported container runtime is found on PATH.
     """
@@ -61,6 +73,8 @@ def main() -> None:
     work_dir = Path.cwd()
     cmd = [runtime, "run", "--rm", "-i"]
     cmd += ["-v", f"{work_dir.resolve()}:/work:ro", "-e", "WORK_DIR=/work"]
+    if os.environ.get("PDF_BACKEND"):
+        cmd += ["-e", f"PDF_BACKEND={os.environ['PDF_BACKEND']}"]
     if resources_dir.is_dir():
         cmd += [
             "-v",

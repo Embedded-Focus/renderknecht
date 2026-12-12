@@ -133,6 +133,83 @@ def determine_pandoc_arguments(metadata: YAMLMetadata) -> list[str]:
     return pandoc_args
 
 
+def _common_html_arguments(metadata: YAMLMetadata, *, raw_html: bool) -> list[str]:
+    """Build the pandoc arguments that every HTML-based output shares.
+
+    The shared part is the Markdown dialect of the PDF path plus task lists,
+    the HTML5 writer, the crossref filter, citeproc with the bundled IEEE CSL,
+    the `WORK_DIR` resource path and the table of contents. The callers add
+    their template and everything their output alone needs.
+
+    :param metadata: Document metadata with the `pandoc-options` entries.
+    :param raw_html: Whether the document's own HTML fragments pass through.
+        The web render sets this to False, because a pad is untrusted input.
+    :returns: The shared part of the pandoc argument list.
+    """
+    pandoc_options: list = (metadata or {}).get("pandoc-options", [])
+
+    pandoc_args = [
+        "pandoc",
+        "-s",
+        "-f",
+        # The same dialect as the LaTeX PDF path, plus task lists. GitHub-
+        # flavored Markdown alone would reinterpret documents that already
+        # render correctly through the PDF path.
+        "markdown+citations+grid_tables+implicit_figures+table_captions+tex_math_dollars+task_lists"
+        + ("" if raw_html else "-raw_html"),
+        "-t",
+        "html5",
+    ]
+
+    if "crossref" in pandoc_options:
+        pandoc_args += ["--filter", "pandoc-crossref"]
+
+    pandoc_args += [
+        "--citeproc",
+        "--csl",
+        str(_RESOURCES / "ieee.csl"),
+    ]
+
+    if work_dir := os.environ.get("WORK_DIR"):
+        pandoc_args += ["--resource-path", work_dir]
+
+    if "toc" in pandoc_options:
+        # Neither HTML output numbers its headings, so both build the table
+        # of contents without --number-sections.
+        pandoc_args += ["--toc"]
+
+    return pandoc_args
+
+
+def determine_pandoc_print_arguments(metadata: YAMLMetadata, *, raw_html: bool = True) -> list[str]:
+    """Build the pandoc command that produces the input for WeasyPrint.
+
+    The command shares its Markdown dialect, citeproc/CSL setup and filter
+    order with the standalone HTML export through
+    :func:`_common_html_arguments`, but renders into the bundled print
+    template. The stylesheet is not part of the command: the WeasyPrint
+    renderer injects it into the template output, so no pandoc variable
+    quoting can touch it. Diagrams reach the command as data URLs and the
+    rest of the images as paths, so pandoc copies none of them.
+
+    :param metadata: Document metadata with the `pandoc-options` entries.
+    :param raw_html: Whether the document's own HTML fragments pass through.
+        The web render sets this to False, because a pad is untrusted input.
+    :returns: The pandoc argument list for the WeasyPrint print path.
+    """
+    return _common_html_arguments(metadata, raw_html=raw_html) + [
+        "--template",
+        str(_RESOURCES / "pdf-template.html"),
+        # pygments makes pandoc mark up the code tokens with span classes;
+        # the print stylesheet colors them. "idiomatic" would leave the
+        # markup to a JavaScript highlighter, and the document carries no
+        # JavaScript.
+        "--syntax-highlighting=pygments",
+        "--figure-caption-position=below",
+        "--table-caption-position=below",
+    ]
+
+
 def determine_pandoc_html_arguments(
     metadata: YAMLMetadata,
     theme: str = DEFAULT_HTML_THEME,
@@ -157,19 +234,9 @@ def determine_pandoc_html_arguments(
     :returns: The pandoc argument list for the HTML writer.
     :raises KeyError: if `theme` is not a key of :data:`HTML_THEMES`.
     """
-    pandoc_options: list = (metadata or {}).get("pandoc-options", [])
     stylesheet, color_scheme = HTML_THEMES[theme]
 
-    pandoc_args = [
-        "pandoc",
-        "-s",
-        "-f",
-        # The same dialect as the PDF path, plus task lists. GitHub-flavored
-        # Markdown alone would reinterpret documents that already render
-        # correctly through the PDF path.
-        "markdown+citations+grid_tables+implicit_figures+table_captions+tex_math_dollars+task_lists",
-        "-t",
-        "html5",
+    pandoc_args = _common_html_arguments(metadata, raw_html=True) + [
         "--template",
         str(_RESOURCES / "html-template.html"),
         "--metadata",
@@ -188,22 +255,5 @@ def determine_pandoc_html_arguments(
         "--figure-caption-position=below",
         "--table-caption-position=below",
     ]
-
-    if "crossref" in pandoc_options:
-        pandoc_args += ["--filter", "pandoc-crossref"]
-
-    pandoc_args += [
-        "--citeproc",
-        "--csl",
-        str(_RESOURCES / "ieee.csl"),
-    ]
-
-    if work_dir := os.environ.get("WORK_DIR"):
-        pandoc_args += ["--resource-path", work_dir]
-
-    if "toc" in pandoc_options:
-        # GitHub-style pages do not number their headings, so the HTML export
-        # builds the table of contents without --number-sections.
-        pandoc_args += ["--toc"]
 
     return pandoc_args
