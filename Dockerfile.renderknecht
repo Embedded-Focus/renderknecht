@@ -13,10 +13,11 @@ RUN printf 'deb http://snapshot.debian.org/archive/debian/%s trixie main\n' "${S
         > /etc/apt/sources.list \
     && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot
 
-# The builder stage downloads and installs the tools. Its download and unpack
-# tools (wget, unzip, xz-utils), uv and npm stay in this stage. The
-# runtime stage below copies only the files that the renders use.
-FROM base AS builder
+# The builder-common stage downloads and installs the tools that both image
+# targets share. Its download and unpack tools (wget, unzip, xz-utils), uv and
+# npm stay in this stage. The runtime stages below copy only the files that
+# the renders use.
+FROM base AS builder-common
 
 # Versions and checksums of the downloads. Bump one at a time, then run a few
 # renders and make sure that the PDF output still looks right.
@@ -47,57 +48,20 @@ ARG TEXLIVE_TLPDB_SHA256=0681a5d5ca26e6f9deb7cc0e2a7564fb301ffd60c2e636c1b14abc3
 # The Python interpreter comes from Debian. uv must not download another one.
 ENV UV_PYTHON_DOWNLOADS=never
 
-# python3 carries the same version as in the runtime stage, because the venv
+# python3 carries the same version as in the runtime stages, because the venv
 # that uv builds here points at /usr/bin/python3. Node.js needs libatomic1
-# and libstdc++6, and puppeteer needs unzip to unpack Chrome. install-tl and
-# tlmgr are Perl programs, and perl-base alone lacks modules they need.
-# tlmgr regenerates the xetex format, and the xetex binary links
-# libfontconfig.so.1, so the builder needs libfontconfig1.
+# and libstdc++6, and puppeteer needs unzip to unpack Chrome.
 RUN apt-get update \
     && apt-get install -yy --no-install-recommends \
         ca-certificates \
         libatomic1 \
-        libfontconfig1 \
         libstdc++6 \
-        perl \
         python3=3.13.5-1 \
         unzip \
         wget \
         xz-utils \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
-
-# Debian's TeX Live takes about 750 MB and carries thousands of packages that
-# no render reads. The image installs upstream TeX Live 2024 into /opt/texlive
-# with a short package list instead. The list lives in
-# docker/texlive-packages.txt; a document that loads a LaTeX package outside
-# that list stops with "File 'x.sty' not found".
-#
-# The install runs from a local repository and not from the network, because
-# the TeX Live key inside the 2024 installer has expired since the release.
-# The installer would print "(not verified)" and install anyway, so the build
-# does not rely on the installer's check. It pins the SHA-256 of the installer
-# and of the package database, resolves every package archive that the list
-# needs through the database, and checks each archive against the SHA-512 that
-# the database holds. install-tl and tlmgr check each archive once more when
-# they install from the local repository.
-COPY docker/texlive-packages.txt docker/texlive-containers.py docker/texlive.profile /tmp/texlive/
-RUN set -e \
-    && mkdir -p /tmp/tlrepo/tlpkg /tmp/tlrepo/archive /tmp/install-tl \
-    && wget -q -O /tmp/install-tl.tar.gz "${TEXLIVE_REPOSITORY}/install-tl-unx.tar.gz" \
-    && echo "${TEXLIVE_INSTALLER_SHA256}  /tmp/install-tl.tar.gz" | sha256sum --check \
-    && tar xzf /tmp/install-tl.tar.gz --strip-components=1 -C /tmp/install-tl \
-    && wget -q -O /tmp/tlrepo/tlpkg/texlive.tlpdb "${TEXLIVE_REPOSITORY}/tlpkg/texlive.tlpdb" \
-    && echo "${TEXLIVE_TLPDB_SHA256}  /tmp/tlrepo/tlpkg/texlive.tlpdb" | sha256sum --check \
-    && (cd /tmp/tlrepo/tlpkg && sha512sum texlive.tlpdb > texlive.tlpdb.sha512) \
-    && packages=$(grep -v -e '^#' -e '^$' /tmp/texlive/texlive-packages.txt) \
-    && python3 -I /tmp/texlive/texlive-containers.py /tmp/tlrepo/tlpkg/texlive.tlpdb x86_64-linux \
-        scheme-infraonly $packages > /tmp/texlive/containers.sha512 \
-    && sed "s|^[0-9a-f]*  |${TEXLIVE_REPOSITORY}/archive/|" /tmp/texlive/containers.sha512 > /tmp/texlive/urls.txt \
-    && (cd /tmp/tlrepo/archive && wget -q -i /tmp/texlive/urls.txt && sha512sum --check --quiet /tmp/texlive/containers.sha512) \
-    && perl /tmp/install-tl/install-tl -profile /tmp/texlive/texlive.profile -repository /tmp/tlrepo \
-    && /opt/texlive/bin/x86_64-linux/tlmgr --repository /tmp/tlrepo install $packages \
-    && rm -rf /tmp/tlrepo /tmp/install-tl /tmp/install-tl.tar.gz /tmp/texlive
 
 # uv installs and runs the Python project.
 RUN wget -q -O /tmp/uv.tar.gz \
@@ -150,6 +114,7 @@ RUN wget -q -O /tmp/node.tar.xz "https://nodejs.org/dist/${NODE_VERSION}/node-${
     && node --version \
     && npm --version
 
+
 # mermaid-cli renders a Mermaid diagram with Chromium and writes a PDF. We do not
 # use SVG, because librsvg cannot convert Mermaid SVG. See renderers/pandoc.py.
 #
@@ -179,12 +144,6 @@ ARG TEMPLATES_DIR=${PANDOC_DIR}/templates
 RUN mkdir -p ${TEMPLATES_DIR} \
     && ln -s ${PANDOC_DIR} /root/.pandoc
 
-# CSL styles can be found in this repo: https://github.com/citation-style-language/styles
-RUN wget -q -O /tmp/eisvogel.tar.gz \
-        "https://github.com/Wandmalfarbe/pandoc-latex-template/releases/download/v${EISVOGEL_VERSION}/Eisvogel-${EISVOGEL_VERSION}.tar.gz" \
-    && echo "${EISVOGEL_SHA256}  /tmp/eisvogel.tar.gz" | sha256sum --check \
-    && tar xzf /tmp/eisvogel.tar.gz --strip-components=1 -C ${TEMPLATES_DIR} Eisvogel-${EISVOGEL_VERSION}/eisvogel.latex \
-    && rm /tmp/eisvogel.tar.gz
 
 # The image gets the package and its resources, not the tests. Serve mode uses the
 # Flask built-in webserver, which is good enough for this use.
@@ -198,6 +157,209 @@ WORKDIR ${PANDOC_DIR}
 # leaves out the test and lint tools, and --no-cache keeps uv's download cache
 # out of the image.
 RUN uv sync --locked --no-dev --no-cache
+
+# The LaTeX builder adds the parts that only the LaTeX backend consumes:
+# TeX Live and the Eisvogel template. The WeasyPrint builder needs none of
+# them, which is what keeps its image small.
+FROM builder-common AS builder
+
+# install-tl and tlmgr are Perl programs, and perl-base alone lacks modules
+# they need. tlmgr regenerates the xetex format, and the xetex binary links
+# libfontconfig.so.1, so this builder needs libfontconfig1.
+RUN apt-get update \
+    && apt-get install -yy --no-install-recommends \
+        libfontconfig1 \
+        perl \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Debian's TeX Live takes about 750 MB and carries thousands of packages that
+# no render reads. The image installs upstream TeX Live 2024 into /opt/texlive
+# with a short package list instead. The list lives in
+# docker/texlive-packages.txt; a document that loads a LaTeX package outside
+# that list stops with "File 'x.sty' not found".
+#
+# The install runs from a local repository and not from the network, because
+# the TeX Live key inside the 2024 installer has expired since the release.
+# The installer would print "(not verified)" and install anyway, so the build
+# does not rely on the installer's check. It pins the SHA-256 of the installer
+# and of the package database, resolves every package archive that the list
+# needs through the database, and checks each archive against the SHA-512 that
+# the database holds. install-tl and tlmgr check each archive once more when
+# they install from the local repository.
+COPY docker/texlive-packages.txt docker/texlive-containers.py docker/texlive.profile /tmp/texlive/
+RUN set -e \
+    && mkdir -p /tmp/tlrepo/tlpkg /tmp/tlrepo/archive /tmp/install-tl \
+    && wget -q -O /tmp/install-tl.tar.gz "${TEXLIVE_REPOSITORY}/install-tl-unx.tar.gz" \
+    && echo "${TEXLIVE_INSTALLER_SHA256}  /tmp/install-tl.tar.gz" | sha256sum --check \
+    && tar xzf /tmp/install-tl.tar.gz --strip-components=1 -C /tmp/install-tl \
+    && wget -q -O /tmp/tlrepo/tlpkg/texlive.tlpdb "${TEXLIVE_REPOSITORY}/tlpkg/texlive.tlpdb" \
+    && echo "${TEXLIVE_TLPDB_SHA256}  /tmp/tlrepo/tlpkg/texlive.tlpdb" | sha256sum --check \
+    && (cd /tmp/tlrepo/tlpkg && sha512sum texlive.tlpdb > texlive.tlpdb.sha512) \
+    && packages=$(grep -v -e '^#' -e '^$' /tmp/texlive/texlive-packages.txt) \
+    && python3 -I /tmp/texlive/texlive-containers.py /tmp/tlrepo/tlpkg/texlive.tlpdb x86_64-linux \
+        scheme-infraonly $packages > /tmp/texlive/containers.sha512 \
+    && sed "s|^[0-9a-f]*  |${TEXLIVE_REPOSITORY}/archive/|" /tmp/texlive/containers.sha512 > /tmp/texlive/urls.txt \
+    && (cd /tmp/tlrepo/archive && wget -q -i /tmp/texlive/urls.txt && sha512sum --check --quiet /tmp/texlive/containers.sha512) \
+    && perl /tmp/install-tl/install-tl -profile /tmp/texlive/texlive.profile -repository /tmp/tlrepo \
+    && /opt/texlive/bin/x86_64-linux/tlmgr --repository /tmp/tlrepo install $packages \
+    && rm -rf /tmp/tlrepo /tmp/install-tl /tmp/install-tl.tar.gz /tmp/texlive
+
+# CSL styles can be found in this repo: https://github.com/citation-style-language/styles
+RUN wget -q -O /tmp/eisvogel.tar.gz \
+        "https://github.com/Wandmalfarbe/pandoc-latex-template/releases/download/v${EISVOGEL_VERSION}/Eisvogel-${EISVOGEL_VERSION}.tar.gz" \
+    && echo "${EISVOGEL_SHA256}  /tmp/eisvogel.tar.gz" | sha256sum --check \
+    && tar xzf /tmp/eisvogel.tar.gz --strip-components=1 -C ${TEMPLATES_DIR} Eisvogel-${EISVOGEL_VERSION}/eisvogel.latex \
+    && rm /tmp/eisvogel.tar.gz
+
+# The WeasyPrint builder is the common builder with the locked optional extra
+# synced into the same venv. TeX Live, Eisvogel and the TeX-only filters stay
+# out of every image that builds from this stage.
+FROM builder-common AS builder-weasyprint
+
+RUN uv sync --locked --no-dev --no-cache --extra weasyprint
+
+# The slim image carries the WeasyPrint PDF backend and no TeX. It renders
+# the same Markdown through pandoc, but prints with WeasyPrint and the
+# bundled print template instead of TeX Live and Eisvogel. Raw TeX, Eisvogel
+# layout options and advanced math are outside what this image can render.
+# Build it with:
+#   docker build -f Dockerfile.renderknecht --target runtime-weasyprint \
+#       -t renderknecht:slim .
+FROM base AS runtime-weasyprint
+
+LABEL org.opencontainers.image.authors="Rainer Poisel <rainer@honeytreelabs.com>"
+
+# Packages that decide what the PDF looks like carry a version suffix. If apt
+# cannot find such a version, the build stops. Otherwise the build silently
+# uses a different toolchain. The packages without a suffix only need to
+# exist, so they carry no version.
+#
+# WeasyPrint lays out text through Pango and shapes it through HarfBuzz
+# Subset; both libraries plus fontconfig and the print fonts carry the look.
+# Liberation Sans is the main font; DejaVu Sans carries the superscript and
+# subscript characters (e⁻, H₂O) that Liberation Sans lacks.
+# The Chrome headless shell of mermaid-cli needs the lib* list, which comes
+# from ldd on that binary; Node.js needs libatomic1 and libstdc++6.
+# fonts-urw-base35 keeps the Times labels of GraphViz.
+#
+# The LaTeX runtime installs librsvg2-bin for the SVG-to-PDF conversion of
+# pandoc. WeasyPrint renders SVG with its own engine, so this stage does not
+# need librsvg. There is no TeX Live tree and no TeX package list here.
+RUN apt-get update \
+    && apt-get install -yy --no-install-recommends \
+        ca-certificates \
+        fontconfig \
+        fonts-dejavu-core \
+        fonts-liberation \
+        fonts-urw-base35=20200910-8 \
+        graphviz=2.42.4-3 \
+        libasound2t64 \
+        libatk-bridge2.0-0t64 \
+        libatk1.0-0t64 \
+        libatomic1 \
+        libatspi2.0-0t64 \
+        libdbus-1-3 \
+        libgbm1 \
+        libglib2.0-0 \
+        libharfbuzz-subset0 \
+        libnspr4 \
+        libnss3 \
+        libpango-1.0-0 \
+        libpangoft2-1.0-0 \
+        libstdc++6 \
+        libudev1 \
+        libx11-6 \
+        libxcomposite1 \
+        libxcb1 \
+        libxdamage1 \
+        libxext6 \
+        libxfixes3 \
+        libxkbcommon0 \
+        libxrandr2 \
+        python3=3.13.5-1 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# pandoc, pandoc-crossref and Node.js from the WeasyPrint builder. pandoc
+# drives the Markdown conversion; crossref stays because the `crossref`
+# option keeps working in the slim image.
+COPY --from=builder-weasyprint /usr/local/bin/pandoc /usr/local/bin/pandoc-crossref /usr/local/bin/node /usr/local/bin/
+RUN ln -s pandoc /usr/local/bin/pandoc-lua \
+    && ln -s pandoc /usr/local/bin/pandoc-server
+
+# mermaid-cli, the pinned mermaid next to it, and the Chrome headless shell.
+# The checks are the LaTeX image's: mmdc must load the pinned mermaid copy.
+COPY --from=builder-weasyprint /usr/local/lib/node_modules/@mermaid-js/ /usr/local/lib/node_modules/@mermaid-js/
+COPY --from=builder-weasyprint /usr/local/lib/node_modules/mermaid/ /usr/local/lib/node_modules/mermaid/
+COPY --from=builder-weasyprint /root/.cache/puppeteer/ /root/.cache/puppeteer/
+RUN ln -s ../lib/node_modules/@mermaid-js/mermaid-cli/src/cli.js /usr/local/bin/mmdc \
+    && node --eval \
+        "const p = require.resolve('mermaid', {paths: ['/usr/local/lib/node_modules/@mermaid-js/mermaid-cli']}); if (!p.startsWith('/usr/local/lib/node_modules/mermaid/')) { console.error(p); process.exit(1) }" \
+    && mmdc --version
+
+# Chromium must run without its sandbox, because it runs as root in the container.
+RUN mkdir -p /etc/renderknecht \
+    && printf '{"args": ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]}\n' \
+        > /etc/renderknecht/puppeteer.json
+
+# One Mermaid render at build time, so a broken browser fails here and not on
+# the first real document. The check looks for a font in the PDF, because
+# Chrome draws no text when it finds no font on the system.
+RUN printf 'graph TD\n  A-->B\n' > /tmp/mermaid-smoke.mmd \
+    && mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
+    && grep -q '%PDF-' /tmp/mermaid-smoke.pdf && grep -q '/Font' /tmp/mermaid-smoke.pdf \
+    && test -s /tmp/mermaid-smoke.pdf && rm -f /tmp/mermaid-smoke.mmd /tmp/mermaid-smoke.pdf
+
+ARG PANDOC_DIR=/.pandoc
+
+# The project and its venv, with the locked WeasyPrint extra already synced.
+COPY --from=builder-weasyprint ${PANDOC_DIR}/ ${PANDOC_DIR}/
+RUN ln -s ${PANDOC_DIR} /root/.pandoc
+
+ARG GIT_HASH=unknown
+ENV RENDERKNECHT_GIT_HASH=$GIT_HASH
+
+WORKDIR ${PANDOC_DIR}
+
+ENV PATH=${PANDOC_DIR}/.venv/bin:${PATH}
+
+# The slim image renders WeasyPrint by default; the LaTeX backend stays
+# selectable with --pdf-backend latex, but this image cannot run it.
+ENV PDF_BACKEND=weasyprint
+
+# One render at build time through the real CLI and the default backend
+# selection. The document covers Unicode, a GraphViz diagram as SVG, a
+# Mermaid diagram as PNG and a relative image, which exercises the base URL
+# and the local fetch policy of the CLI render.
+COPY docker/smoke-image.png /tmp/smoke-image.png
+RUN printf -- '---\ntitle: Smoke\n---\n\n# One\n\nUnicode: e⁻, H₂O, Über, –.\n\n```graphviz\ndigraph G { a -> b [label="edge"] }\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n![relative image](smoke-image.png)\n' \
+        > /tmp/smoke.md \
+    && cd /tmp \
+    && renderknecht < /tmp/smoke.md > /tmp/smoke.pdf \
+    && grep -q '%PDF-' /tmp/smoke.pdf \
+    && test "$(stat -c %s /tmp/smoke.pdf)" -gt 10000 \
+    && rm -f /tmp/smoke.md /tmp/smoke-image.png /tmp/smoke.pdf
+
+# The HedgeDoc route through the isolated worker: the pad names an upload
+# from the mounted upload root, and the worker must embed it. The smoke
+# image stays a real PNG so the fetcher loads it.
+RUN mkdir -p /hedgedoc/public/uploads \
+    && python3 -c "from PIL import Image; Image.new('RGB', (8, 8), (57, 92, 107)).save('/hedgedoc/public/uploads/smoke.png')" \
+    && printf '# Pad\n\n![upload](/uploads/smoke.png)\n' \
+        | python3 -m renderknecht.web.weasyprint_worker > /tmp/smoke-worker.pdf 2>/tmp/worker.err \
+    || { cat /tmp/worker.err >&2; exit 1; } \
+    && grep -q '%PDF-' /tmp/smoke-worker.pdf \
+    && test "$(stat -c %s /tmp/smoke-worker.pdf)" -gt 2000 \
+    && rm -rf /hedgedoc /tmp/smoke-worker.pdf
+
+COPY entrypoint.sh /usr/local/bin/entrypoint
+RUN chmod +x /usr/local/bin/entrypoint
+
+# Serve mode loads the Flask app that entrypoint.sh names, like in the
+# LaTeX image. Keep the --app value equal to the one in entrypoint.sh.
+RUN flask --app renderknecht.web routes | grep -q '/pdf/<pad_id>'
+ENTRYPOINT ["/usr/local/bin/entrypoint"]
 
 FROM base AS runtime
 
