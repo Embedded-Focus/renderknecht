@@ -10,7 +10,9 @@ render does.
 
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -146,24 +148,92 @@ def test_signature_party_prints_fields_before_the_data_lines() -> None:
     assert html.count('<div class="signature-sign">') == 1
     fields_idx = html.index('<div class="signature-fields">')
     data_idx = html.index('<div class="signature-data">')
-    # The data block opens after the fields block closes, so the name
-    # prints below the signature line.
-    fields_close_idx = html.index("</div>\n</div>", fields_idx)
-    assert fields_idx < fields_close_idx < data_idx
+    assert fields_idx < data_idx
+    # The data block is a direct child of the signature column, and only
+    # the signature field opens before it inside that column. The column
+    # is the layout parent of field and lines, so they share a left edge;
+    # the geometry test pins the rendered alignment.
+    column_idx = html.index('<div class="signature-sign-column">')
+    column_tag_end = html.index(">", column_idx) + 1
+    between = html[column_tag_end:data_idx]
+    assert '<div class="signature-sign">' in between
+    assert between.count("<div") == 1
     # The data lines come out as separate paragraphs, one per table row.
     assert "<p>CTO</p>" in html
     assert "<p>Earth Corp</p>" in html
 
 
 def test_signature_empty_cells_keep_the_line_positions() -> None:
-    """Empty cells keep the line positions, but carry no data lines."""
+    """Empty cells contribute nothing; the head row still names the party."""
     markdown = "::: signature\n| Ada | Bob |\n|---|---|\n| CTO | |\n| Earth Corp | |\n:::\n"
     html = _run_filter(markdown)
     assert html.count('<div class="signature-party">') == 2
-    # The empty column's data block has no paragraphs: it holds no line of
-    # its own, and an empty cell must not print a stray party name.
-    empty_party = html.split('<div class="signature-party">')[2]
-    assert "<p>" not in empty_party.split("</div>\n</div>")[0]
+    ada, bob = html.split('<div class="signature-party">')[1:]
+    assert "<p>CTO</p>" in ada
+    assert "<p>Earth Corp</p>" in ada
+    # Bob's cells are empty below the head row: his block carries the name
+    # from the head row and none of Ada's lines.
+    assert "<p>Bob</p>" in bob
+    assert "<p>CTO</p>" not in bob
+    assert "<p>Earth Corp</p>" not in bob
+
+
+def _walk_boxes(box: Any) -> Iterator[Any]:  # noqa: ANN401 - the box types come from the optional dependency
+    """Yield a layout box and, depth first, every descendant box.
+
+    The box types of WeasyPrint are private, so the boxes stay untyped
+    here and the layout attributes are accessed as ``Any``.
+
+    :param box: A WeasyPrint layout box, typically the page box.
+    :yields: The box itself, then each descendant in document order.
+    """
+    yield box
+    for child in getattr(box, "children", []) or []:
+        yield from _walk_boxes(child)
+
+
+def test_signature_details_render_at_the_signature_field_edge() -> None:
+    """The rendered signer name starts at the left edge of the signature field.
+
+    The markup nesting alone cannot prove the layout: the flex column of
+    the stylesheet must put the "Unterschrift" caption and the data lines
+    on one shared left edge on the printed page, for both signers of the
+    two-party layout and for the single-party layout.
+    """
+    weasyprint = pytest.importorskip("weasyprint")
+    markdown = (
+        "::: signature\n| Robert Kautzky | Dr. Anna Muster |\n|---|---|\n"
+        "| Geschäftsführer | Vorstand |\n| Neue Ufer GmbH | Kunde AG |\n:::\n\n"
+        "::: signature\n| Dr. Anna Muster |\n|---|\n| Vorstand |\n| Kunde AG |\n:::\n"
+    )
+    html = _run_filter(markdown)
+    css = (_ROOT / "src" / "renderknecht" / "resources" / "print.css").read_text()
+    css += "\n" + (_ROOT / "src" / "renderknecht" / "resources" / "premium.css").read_text()
+    document = weasyprint.HTML(
+        string=f'<html><head><style>{css}</style></head><body class="markdown-body">{html}</body></html>'
+    ).render()
+    # The generated captions ("Datum, Ort", "Unterschrift") and the data
+    # paragraphs all surface as text boxes; nbsp joins the name parts.
+    captions: list[tuple[float, float]] = []
+    names: list[tuple[float, float]] = []
+    for box in _walk_boxes(document.pages[0]._page_box):
+        text = getattr(box, "text", None)
+        if not text or not text.strip():
+            continue
+        if text.strip() == "UNTERSCHRIFT":
+            captions.append((box.position_x, box.position_y))
+        if text.strip().replace("\xa0", " ") in ("Robert Kautzky", "Dr. Anna Muster"):
+            names.append((box.position_x, box.position_y))
+    # Three signers: two in the two-party block, one in the single-party
+    # block. The name repeats across blocks, so every name must find its
+    # own caption: same left edge, below the field's rule.
+    assert len(names) == 3
+    assert len(captions) == 3
+    for name_x, name_y in names:
+        assert any(
+            caption_x == pytest.approx(name_x, abs=0.5) and caption_y < name_y
+            for caption_x, caption_y in captions
+        ), f"no signature caption at x={name_x} above y={name_y}"
 
 
 def test_signature_gives_every_party_date_and_signature_fields() -> None:

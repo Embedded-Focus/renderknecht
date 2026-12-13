@@ -273,11 +273,11 @@
 
 /* ---------- Signature block -------------------------------------------------- */
 
-/* One party per column: the two fields of the reference layouts first, the
- * party's data lines (name, role, company) below the signature field, like
- * the reference prints them. Each field draws its own rule with the caption
- * under it; the date field is narrow, the signature field wider
- * (left-weighted), like the single-party layout of the reference. */
+/* One party per column: the fields row first, the party's data lines
+ * (name, role, company) below the signature field, like the reference
+ * prints them. Each field draws its own rule with the caption under it;
+ * the date field is narrow, the signature column wider (left-weighted),
+ * like the single-party layout of the reference. */
 .signature {
   display: flex;
   gap: 12mm;
@@ -289,7 +289,7 @@
   gap: 8mm;
 }
 .signature-date { flex: 1; }
-.signature-sign { flex: 2; }
+.signature-sign-column { flex: 2; }
 .signature-date::before,
 .signature-sign::before {
   content: "";
@@ -309,17 +309,11 @@
 .signature-date::after { content: "Datum, Ort"; }
 .signature-sign::after { content: "Unterschrift"; }
 
-/* The data row mirrors the field row above it: same flex ratios and the
- * same gap, so the spacer column holds the data lines under the signature
- * field and the name starts at the left edge of that field's caption. The
- * two rows must keep their ratios in sync. */
-.signature-details {
-  display: flex;
-  gap: 8mm;
-  margin-top: 2pt;
-}
-.signature-spacer { flex: 1; }
-.signature-data { flex: 2; }
+/* The data lines sit inside the signature column, so they start at the
+ * left edge of the signature field's caption, where the reference puts
+ * the name. The column is their layout parent; no mirrored flex row is
+ * needed to line them up. */
+.signature-data { margin-top: 2pt; }
 .signature-data p {
   margin: 0;
   font-size: 8.5pt;

@@ -236,19 +236,6 @@ local function profile_children(el)
   return intro, profiles
 end
 
--- The two signature fields of one party: a narrow date/place field and a
--- wider signature field, left-weighted. The stylesheet draws the rule and
--- the caption of each field.
-local function signature_fields_div()
-  return pandoc.Div(
-    {
-      pandoc.Div({}, pandoc.Attr("", {"signature-date"}, {})),
-      pandoc.Div({}, pandoc.Attr("", {"signature-sign"}, {})),
-    },
-    pandoc.Attr("", {"signature-fields"}, {})
-  )
-end
-
 -- The data lines of one party as paragraphs: name, role, company. Table
 -- cells carry their lines as Plain blocks, which the HTML writer prints as
 -- bare text and glues together; Para blocks print as one <p> per line.
@@ -262,6 +249,29 @@ local function signature_data_div(blocks)
     end
   end
   return pandoc.Div(paras, pandoc.Attr("", {"signature-data"}, {}))
+end
+
+-- One party: the fields row with a narrow date field and a wider signature
+-- column, and the party's data lines inside the signature column. The
+-- column is the layout parent of both the field and the lines, so they
+-- share one left edge and the name prints below the signature line, like
+-- the reference layouts do.
+local function signature_party_div(blocks)
+  local sign_column = pandoc.Div(
+    {
+      pandoc.Div({}, pandoc.Attr("", {"signature-sign"}, {})),
+      signature_data_div(blocks),
+    },
+    pandoc.Attr("", {"signature-sign-column"}, {})
+  )
+  local fields = pandoc.Div(
+    {
+      pandoc.Div({}, pandoc.Attr("", {"signature-date"}, {})),
+      sign_column,
+    },
+    pandoc.Attr("", {"signature-fields"}, {})
+  )
+  return pandoc.Div({fields}, pandoc.Attr("", {"signature-party"}, {}))
 end
 
 -- signature: one party div per table column. Each party prints the two
@@ -303,10 +313,7 @@ local function signature_children(el)
     -- table written with a two-segment separator carries an empty second
     -- column. A column without data lines is that artifact, not a party.
     if #blocks > 0 then
-      local party = pandoc.List()
-      party:insert(signature_fields_div())
-      party:insert(signature_data_div(blocks))
-      divs:insert(pandoc.Div(party, pandoc.Attr("", {"signature-party"}, {})))
+      divs:insert(signature_party_div(blocks))
     end
   end
   return divs
