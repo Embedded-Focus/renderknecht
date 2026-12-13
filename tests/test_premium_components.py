@@ -280,12 +280,18 @@ def test_cover_bottom_emits_a_pagebreak_companion() -> None:
     assert html.index("<p>next</p>") > html.index('<div class="pagebreak">')
 
 
-def test_profile_blocks_split_into_intro_and_cards() -> None:
-    """A kandidat block keeps the intro text and wraps each card in a div."""
+def test_removed_profile_component_prints_ordinary_content() -> None:
+    """An old kandidat block shows its content as ordinary Markdown.
+
+    The component set dropped the profile cards: the filter does not know
+    the class anymore, so the div passes untouched and the content stays
+    visible in every output.
+    """
     markdown = "::: kandidat\nIntro\n\n///\n\n**Name**\n\nRolle\n:::\n"
     html = _run_filter(markdown)
     assert "Intro" in html
-    assert html.count('<div class="profile">') == 1
+    assert "Rolle" in html
+    assert '<div class="profile">' not in html
 
 
 def test_nested_cover_bottom_keeps_inner_columns() -> None:
@@ -300,14 +306,6 @@ def test_nested_cover_bottom_keeps_inner_columns() -> None:
     assert '<div class="cover-bottom">' in html
     assert '<div class="columns">' in html
     assert '<div class="fineprint">' in html
-
-
-def test_profile_team_splits_into_side_by_side_cards() -> None:
-    """A kandidat-team block wraps every card in a profile div."""
-    markdown = "::: kandidat-team\nIntro\n\n///\n\n**Ada**\n\nCTO\n\n///\n\n**Bob**\n\nCEO\n:::\n"
-    html = _run_filter(markdown)
-    assert html.count('<div class="profile">') == 2
-    assert "///" not in html
 
 
 def test_pagebreak_marker_becomes_a_pagebreak_div() -> None:

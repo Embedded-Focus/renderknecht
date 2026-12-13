@@ -263,7 +263,12 @@ without the font falls back to Liberation Sans.
 The WeasyPrint path also loads the premium component layer:
 `resources/premium.lua` rewrites named fenced divs into the layout markup
 and `resources/premium.css` positions it. The web render runs the same
-layer with the attribute-stripping web policy on.
+layer with the attribute-stripping web policy on. The print arguments
+embed an optional operator-installed footer logo
+(`footer-logo.svg`, resolved through the resource chain) as a data URL;
+a document opts into a dedicated title page with a `::: title-page` div,
+which the filter turns into a metadata flag the print template renders
+as a named `cover` page.
 
 ## Diagram rendering
 

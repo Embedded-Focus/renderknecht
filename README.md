@@ -130,10 +130,13 @@ renderknecht-wrapper --format html < examples/rendering-reference.md > reference
 ```
 
 The WeasyPrint backend also carries premium layout components: callouts,
-KPI grids, formula strips, columns, floating sidebars, profile cards,
+KPI grids, formula strips, columns, floating sidebars,
 signature blocks, cover-bottom blocks, page breaks, and landscape
-sections. The [premium component example](examples/premium-components.md)
-shows every component with original content:
+sections. It also offers a dedicated title page: put `::: title-page`
+into the document to print the front-matter title, subtitle, authors,
+and date on a cover page of its own, without a footer. The [premium
+component example](examples/premium-components.md) shows every component
+with original content:
 
 ```sh
 renderknecht-wrapper --pdf-backend weasyprint \
@@ -186,14 +189,33 @@ provides it. Without the font, the render falls back to Liberation Sans and
 keeps the layout. Code stays in the packaged monospace font of the image in
 every environment.
 
+### The footer logo of the WeasyPrint PDFs
+
+The WeasyPrint print path draws an optional company logo at the center of
+the footer, between the running title and the page number. Put a
+self-contained SVG file at `$XDG_CONFIG_HOME/renderknecht/footer-logo.svg`,
+or drop it into the resources directory that a container deployment mounts.
+The stylesheet caps the logo at 6 mm height and 30 mm width and keeps its
+aspect ratio; without the file, the center position stays empty.
+
+The logo is a deployment asset, not document content. Every render of one
+deployment shares the same file, and a document or a web pad cannot name a
+logo of its own. The print path embeds the file as a data URL, so the
+artwork stays vector in the PDF and the web asset policy stays untouched.
+The dedicated title page prints the same logo above the date when the
+document carries a `::: title-page` block.
+
 ### Premium layout components of the WeasyPrint PDFs
 
 Beyond the shared elements, the WeasyPrint backend renders premium layout
 components from named Pandoc fenced divs: callouts (`note`, `tip`,
 `warning`, `danger`, `error`), `lead`, `pullquote`, `highlight`,
 `highlight-accent`, `sidebar`, `caption`, `fineprint`, `kpi-grid`,
-`formula`, `columns`, `columns-outer`, `kandidat`, `kandidat-team`,
-`cover-bottom`, and `signature`. Comment markers add page breaks
+`formula`, `columns`, `columns-outer`, `title-page`,
+`cover-bottom`, and `signature`. The profile blocks of the premium
+reference tool (`kandidat`, `kandidat-team`) are no longer components; a
+document that carries one shows its content as ordinary Markdown. Comment
+markers add page breaks
 (`<!-- pagebreak -->`) and landscape sections (`<!-- landscape -->`,
 `<!-- landscape-start -->` / `<!-- landscape-end -->`) in CLI renders.
 The front-matter key `mermaid-brand: true` renders Mermaid diagrams in the

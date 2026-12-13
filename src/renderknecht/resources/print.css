@@ -10,9 +10,11 @@
  * - Short coral rules above H1 headings; muted H3 and H4; table headers in
  *   light uppercase; pale zebra rows; thin horizontal rules; close-set
  *   captions; a coral bar on blockquotes; pale code panels.
- * - A footer with a small muted running title at the left and a page count
- *   at the right. The running title carries the title text alone, so author
- *   and date stay out of it.
+ * - A footer with one continuous thin rule across the text width; below it
+ *   a small muted running title at the left, the optional operator-installed
+ *   SVG logo at the center, and a page count at the right. The running title
+ *   carries the title text alone, so author and date stay out of it. The
+ *   dedicated title page prints none of these.
  *
  * Raleway serves the body and headings when the environment provides it.
  * Both container images install it (see Dockerfile.renderknecht); a render
@@ -49,13 +51,14 @@
     letter-spacing: 0.04em;
     color: #7c7b6f;
     vertical-align: top;
-    border-top: 0.5pt solid #d4d2ce;
     padding-top: 5pt;
   }
   @bottom-center {
-    /* The empty center box carries the left half of the footer rule. */
+    /* The operator-installed footer logo; the box stays empty without
+     * one. The template writes the img element into this box. */
     content: "";
-    border-top: 0.5pt solid #d4d2ce;
+    vertical-align: top;
+    padding-top: 5pt;
   }
   @bottom-right {
     content: counter(page) " / " counter(pages);
@@ -64,9 +67,24 @@
     letter-spacing: 0.04em;
     color: #7c7b6f;
     vertical-align: top;
-    border-top: 0.5pt solid #d4d2ce;
     padding-top: 5pt;
   }
+  /* One continuous rule over the whole text width instead of three short
+   * rules over the footer fields. The border lives on the page box itself,
+   * so the line has no gaps where a footer field is empty. The margin boxes
+   * sit below it and share its padding. */
+  border-bottom: 0.5pt solid #d4d2ce;
+  margin-bottom: 8mm;
+}
+
+/* The dedicated cover: no footer rule, no running title, no page number. */
+@page cover {
+  size: A4;
+  margin: 18mm 24mm 20mm 24mm;
+  border-bottom: none;
+  @bottom-left { content: none; }
+  @bottom-center { content: none; }
+  @bottom-right { content: none; }
 }
 
 /* ---------- Base type --------------------------------------------------- */
@@ -93,8 +111,10 @@ header.title-block {
 
 /* The named string for the running footer title. The header element would
  * carry author and date in the string; the title heading holds the title
- * text alone. */
-header.title-block h1.title {
+ * text alone. The dedicated cover sets the same string, so the pages
+ * after it keep the running title. */
+header.title-block h1.title,
+.title-page h1.title {
   string-set: runningtitle content();
 }
 

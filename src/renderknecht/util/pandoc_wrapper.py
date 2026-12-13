@@ -1,3 +1,4 @@
+import base64
 import importlib.resources
 import os
 from pathlib import Path
@@ -5,6 +6,29 @@ from pathlib import Path
 from .yaml import YAMLMetadata
 
 _RESOURCES = importlib.resources.files("renderknecht") / "resources"
+
+
+def resolve_footer_logo() -> Path | None:
+    """Return the path of the optional SVG footer logo, or None.
+
+    The logo is an operator-controlled asset: only the resource lookup
+    chain selects it (a `FOOTER_LOGO_SVG` override, the mounted
+    `RESOURCES_DIR`, or the user config directory). A document or a web
+    pad cannot name a logo URL of its own, so the web asset policy stays
+    intact. The bundled resources carry no footer logo, so a deployment
+    without the file prints no logo.
+
+    :returns: Path of an existing SVG file, or None when no footer logo
+        is installed. A `FOOTER_LOGO_SVG` override that names a missing
+        file counts as not installed.
+    """
+    # The import is lazy: the pandoc renderer module imports this module,
+    # so a top-level import would be circular.
+    from ..renderers.pandoc import _resolve_resource  # noqa: PLC0415
+
+    path = _resolve_resource("FOOTER_LOGO_SVG", "footer-logo.svg")
+    return path if path is not None and path.is_file() else None
+
 
 #: The LaTeX engine that pandoc drives for PDF output. XeTeX is Unicode-aware:
 #: it reads every character in the document without per-character mapping
@@ -215,11 +239,22 @@ def determine_pandoc_print_arguments(
         document's YAML metadata blocks are not parsed, so an untrusted
         document cannot carry metadata in its body. The CLI render leaves
         this unset and keeps front-matter metadata.
-    :returns: The pandoc argument list for the WeasyPrint print path.
+    :returns: The pandoc argument list for the WeasyPrint print path. The
+        `footer-logo-svg` variable carries the operator-installed footer
+        logo when one exists; the template prints it into the center footer
+        box, and a pad cannot choose it.
     """
     pandoc_args = _common_html_arguments(metadata, raw_html=raw_html, document_metadata=metadata_file is None)
     if metadata_file is not None:
         pandoc_args += ["--metadata-file", str(metadata_file)]
+    if footer_logo := resolve_footer_logo():
+        # The template embeds the logo as a data URL: the print path reaches
+        # it on every route (the web fetcher allows only the upload root and
+        # the bundled resources, not the operator's config directory), and
+        # the artwork stays vector because WeasyPrint renders the SVG data
+        # URL with its own engine.
+        encoded = base64.b64encode(footer_logo.read_bytes()).decode("ascii")
+        pandoc_args += ["--variable", f"footer-logo-svg:data:image/svg+xml;base64,{encoded}"]
     return pandoc_args + [
         "--template",
         str(_RESOURCES / "pdf-template.html"),

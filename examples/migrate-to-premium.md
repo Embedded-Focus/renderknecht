@@ -149,7 +149,7 @@ own row:
 :::
 ```
 
-## Sidebar, profiles, cover-bottom
+## Sidebar and cover-bottom
 
 The fences carry the same names and meaning:
 
@@ -161,30 +161,10 @@ Inhalt der Randbox.
 :::
 ```
 
-Profiles (`::: kandidat` and `::: kandidat-team`) split on the same `///`
-separator as columns. The first section is the running text; every further
-section is one profile card. A profile card is a sequence of lines: the
-photo as a Markdown image, the name in bold, the role, an optional
-`Im Mandat: ...` line, fact lines as `- Label | Wert`, and free text. Use
-blank lines between the lines of a card:
-
-```markdown
-::: kandidat
-Für dieses Mandat stellen wir Dr. Max Beispiel-Muster zur Verfügung.
-///
-
-![](assets/foto.png)
-
-**Dr. Max Beispiel-Muster**
-
-Interimsmanager Finance und Controlling
-
-Im Mandat: Konzept und Steuerung
-
-- Erfahrung | über zehn Jahre Controlling
-- Systeme | BMD, Power BI, SAP
-:::
-```
+The profile blocks of the reference tool (`::: kandidat` and
+`::: kandidat-team`) have no renderknecht equivalent; a document that
+carries one shows its content as ordinary Markdown, without the card
+layout.
 
 The cover-bottom block anchors its content at the foot of the page and
 breaks to a new page afterwards. The break does not belong to the block
@@ -220,6 +200,45 @@ renderknecht does not swallow an extra `<!-- pagebreak -->` after the
 block, so omit it (the generated companion breaks the page itself).
 Write the address lines as a line block (one `|` per line), so each line
 keeps its own row.
+
+## Title page
+
+The reference tool builds its cover from the document metadata and a
+fixed layout. renderknecht offers the same cover as an opt-in block:
+
+```markdown
+---
+title: Der Titel
+subtitle: Der Untertitel
+author:
+  - Die Autorin
+date: 13.12.2026
+---
+
+::: title-page
+:::
+```
+
+The block carries no content of its own. It switches the WeasyPrint
+render to a dedicated title page that shows the title, subtitle, author
+lines, and date from the front matter: a thin coral rule near the top,
+the title group about one third down the page, and the company logo and
+date lower on the same axis. The table of contents or the body starts on
+the next page. The cover prints no footer: no running title, no page
+number, no footer rule.
+
+The company logo on the cover and in the footer center is a deployment
+asset, not document content: put an SVG file at
+`$XDG_CONFIG_HOME/renderknecht/footer-logo.svg` (or drop it into the
+mounted resources directory of a container deployment). The file must be
+a self-contained SVG, so the artwork stays vector in the PDF. Without
+the file, the cover shows only the date and the footer center stays
+empty. A pad on the web route cannot choose a logo; the same approved
+file serves every render of that deployment.
+
+Documents without the block keep the opening title block at the top of
+the first page. `cover-bottom` stays available for content anchored at
+the foot of a page.
 
 ## Signature blocks
 
@@ -334,8 +353,9 @@ The web render uses the same components, with three differences:
 | `::: columns` with `///` line | `::: columns` with blank lines around `///` | CLI + web |
 | `::: columns-outer` | same, address lines as line blocks | CLI + web |
 | `::: sidebar` | `::: sidebar` | CLI + web |
-| `::: kandidat` / `::: kandidat-team` | same, with blank lines inside cards | CLI + web |
+| `::: kandidat` / `::: kandidat-team` | removed; the content prints as plain Markdown | - |
 | `::: cover-bottom` | `::: cover-bottom`, no extra pagebreak | CLI + web |
+| cover from metadata | `::: title-page`, logo as `footer-logo.svg` asset | CLI only |
 | `<!-- signature -->` + table without gap rows | `::: signature` + data lines only, one separator segment per party | CLI + web |
 | `<!-- pagebreak -->` | `<!-- pagebreak -->` | CLI only |
 | `<!-- landscape -->` | `<!-- landscape -->` before the block | CLI only |

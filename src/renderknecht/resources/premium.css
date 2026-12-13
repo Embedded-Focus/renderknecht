@@ -246,31 +246,6 @@
 .terms td:first-child { font-weight: 600; color: #242424; width: 28%; }
 .terms td:last-child { color: #7c7b6f; }
 
-/* ---------- Profiles -------------------------------------------------------- */
-
-/* The candidate card: the photo floats, the text wraps beside it. A short
- * coral rule under the name binds the card. */
-.profile { break-inside: avoid; margin: 0.8em 0; }
-.profile img {
-  float: left;
-  width: 28mm;
-  height: 34mm;
-  object-fit: cover;
-  margin: 0 5mm 3pt 0;
-}
-.profile > p:first-child { margin: 0; }
-.profile strong:first-child { font-size: 11pt; }
-
-/* The team variant: every profile floats to half width, so two cards sit
- * side by side; three cards wrap to a second row. */
-.kandidat-team .profile {
-  float: left;
-  width: 46%;
-  margin-right: 4%;
-}
-.kandidat-team .profile:nth-child(2n) { margin-right: 0; }
-.kandidat-team::after { content: ""; display: block; clear: both; }
-
 /* ---------- Signature block -------------------------------------------------- */
 
 /* One party per column: the fields row first, the party's data lines
@@ -361,10 +336,13 @@
   break-after: page;
 }
 
-/* The footer boxes of the named landscape page match the portrait footer. */
+/* The footer boxes of the named landscape page match the portrait footer:
+ * one continuous rule on the page box, the fields below it. */
 @page landscape {
   size: A4 landscape;
   margin: 20mm 18mm 20mm 18mm;
+  border-bottom: 0.5pt solid #d4d2ce;
+  margin-bottom: 8mm;
   @bottom-left {
     content: string(runningtitle);
     font-family: "Raleway", "Liberation Sans", "DejaVu Sans", sans-serif;
@@ -372,12 +350,12 @@
     letter-spacing: 0.04em;
     color: #7c7b6f;
     vertical-align: top;
-    border-top: 0.5pt solid #d4d2ce;
     padding-top: 5pt;
   }
   @bottom-center {
     content: "";
-    border-top: 0.5pt solid #d4d2ce;
+    vertical-align: top;
+    padding-top: 5pt;
   }
   @bottom-right {
     content: counter(page) " / " counter(pages);
@@ -386,9 +364,87 @@
     letter-spacing: 0.04em;
     color: #7c7b6f;
     vertical-align: top;
-    border-top: 0.5pt solid #d4d2ce;
     padding-top: 5pt;
   }
+}
+
+/* ---------- Dedicated title page ----------------------------------------- */
+
+/* The opt-in cover, written by the `::: title-page` block through the
+ * template: a wide left inset, a thin accent rule near the top that runs
+ * from the inset to the right page edge, a left-aligned title group about
+ * one third down the page, and the logo and date lower on the same axis.
+ * The page is named `cover`, so its margin boxes stay empty and no footer
+ * rule prints on it. The measurements follow the cover reference: rule
+ * 41 mm from the top, title group 103 mm, logo and date from 200 mm. */
+.title-page {
+  page: cover;
+  break-after: page;
+  padding-top: 22mm;
+  padding-left: 36mm;
+  padding-bottom: 10mm;
+}
+
+.title-page-rule {
+  /* Runs from the title's left edge to the right page edge: the negative
+   * right margin cancels the page margin for this element alone. */
+  margin-right: -24mm;
+  height: 1.4pt;
+  background: #ff6f64;
+  margin-bottom: 0;
+}
+
+.title-page-group {
+  /* The rule prints 41 mm from the top; the title group starts 103 mm in. */
+  margin-top: 60mm;
+}
+
+.title-page h1.title {
+  font-size: 27.5pt;
+  line-height: 1.18;
+  font-weight: 600;
+  margin: 0 0 14pt 0;
+}
+.title-page p.subtitle {
+  font-size: 12pt;
+  font-weight: 400;
+  color: #242424;
+  margin: 0 0 10pt 0;
+}
+.title-page p.author {
+  font-size: 10.5pt;
+  color: #7c7b6f;
+  margin: 2pt 0;
+}
+
+.title-page-foot {
+  margin-top: 48mm;
+}
+.title-page-foot .date {
+  font-size: 8.5pt;
+  letter-spacing: 0.04em;
+  color: #7c7b6f;
+  margin: 6pt 0 0 0;
+}
+.title-page-foot .cover-logo {
+  display: block;
+  height: auto;
+  max-height: 22mm;
+  max-width: 70mm;
+}
+
+/* ---------- Footer logo --------------------------------------------------- */
+
+/* The operator-installed SVG logo in the center footer box. The template
+ * marks the source img as a running element; the margin boxes pull it in
+ * with `content: element(footerlogo)`, so every ordinary page shares one
+ * copy. The dimensions are capped so an oversized file cannot flood the
+ * margin box; the auto pair keeps the aspect ratio. */
+.footer-logo {
+  position: running(footerlogo);
+  height: 6mm;
+  width: auto;
+  max-width: 30mm;
 }
 
 /* ---------- Task boxes --------------------------------------------------------- */

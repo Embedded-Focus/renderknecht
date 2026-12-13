@@ -50,6 +50,36 @@ def pdf_fill_colors(pdf: bytes) -> set[bytes]:
     return colors
 
 
+def pdf_stroke_colors(pdf: bytes) -> set[bytes]:
+    """Return the RGB stroke colors that the PDF uses to draw vector paths.
+
+    Works like :func:`pdf_fill_colors`, but collects the `RG` stroke color
+    operators. A stroked SVG logo leaves its stroke color here, so a test
+    can prove the artwork was drawn as vector paths.
+
+    :param pdf: The PDF file content.
+    :returns: The distinct `RG` operators, e.g.
+        ``b"1.000000 0.435294 0.392157 RG"``.
+    """
+    colors: set[bytes] = set()
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL):
+        try:
+            content = zlib.decompress(match.group(1))
+        except zlib.error:
+            continue
+        colors.update(re.findall(rb"[-.\d]+ [-.\d]+ [-.\d]+ RG", content))
+    return colors
+
+
+def css_stroke_color(color: tuple[int, int, int]) -> bytes:
+    """Return a hex color as the six-decimal `RG` operator WeasyPrint writes.
+
+    :param color: The RGB components, each 0 to 255.
+    :returns: e.g. ``b"1.000000 0.435294 0.392157"`` for ``#ff6f64``.
+    """
+    return "".join(f"{part / 255:.6f} " for part in color).strip().encode()
+
+
 def css_color(color: tuple[int, int, int]) -> bytes:
     """Return a hex color as the six-decimal `rg` operator WeasyPrint writes.
 

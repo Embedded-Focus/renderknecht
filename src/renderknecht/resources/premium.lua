@@ -26,21 +26,6 @@
 --   - 47 | Jahr
 --   :::
 --
---   ::: kandidat           intro text, then one profile per `///` section;
---   intro text             a profile is lines: image, **Name**, role,
---   ///                    optional `Im Mandat: ...`, `- Label | Wert` facts,
---   ![](photo.png)         and free text lines
---   **Name**
---   Rolle
---   :::
---
---   ::: kandidat-team      like kandidat, but every profile prints side by
---   intro text             side under the intro
---   ///
---   ![](photo.png)
---   ...
---   :::
---
 --   ::: signature          table, one column per party, one row per line:
 --   | Name | Name 2 |      name, role, company; each column prints with a
 --   | Rolle | Rolle 2 |    signature line and the data lines below it
@@ -64,10 +49,10 @@
 
 -- The classes this filter rewrites or sanitizes. Everything else passes.
 local component_classes = {
-  "columns", "columns-outer", "kpi-grid", "formula", "kandidat",
-  "kandidat-team", "cover-bottom", "signature", "lead", "pullquote",
-  "highlight", "highlight-accent", "sidebar", "fineprint", "caption",
-  "note", "tip", "warning", "danger", "error",
+  "columns", "columns-outer", "kpi-grid", "formula", "cover-bottom",
+  "signature", "lead", "pullquote", "highlight", "highlight-accent",
+  "sidebar", "fineprint", "caption", "note", "tip", "warning", "danger",
+  "error", "title-page",
 }
 
 local function is_component_class(name)
@@ -215,25 +200,6 @@ local function formula_children(el)
     end
   end
   return divs
-end
-
--- kandidat / kandidat-team: intro, then one profile div per section.
-local function profile_children(el)
-  local sections = {pandoc.List()}
-  for _, block in ipairs(el.content) do
-    if is_separator(block) then
-      sections[#sections + 1] = pandoc.List()
-    else
-      sections[#sections]:insert(block)
-    end
-  end
-  local intro = pandoc.List()
-  for _, block in ipairs(sections[1]) do intro:insert(block) end
-  local profiles = pandoc.List()
-  for i = 2, #sections do
-    profiles:insert(pandoc.Div(sections[i], pandoc.Attr("", {"profile"}, {})))
-  end
-  return intro, profiles
 end
 
 -- The data lines of one party as paragraphs: name, role, company. Table
@@ -395,9 +361,6 @@ function Div(el)
     el.content = kpi_children(el)
   elseif name == "formula" then
     el.content = formula_children(el)
-  elseif name == "kandidat" or name == "kandidat-team" then
-    local intro, profiles = profile_children(el)
-    el.content = intro .. profiles
   elseif name == "signature" then
     el.content = signature_children(el)
   end
@@ -431,7 +394,10 @@ end
 -- Document pass: wrap the landscape marker ranges into real divs. The
 -- single `<!-- landscape -->` marker wraps exactly the next block; the
 -- start/end pair wraps everything between. A missing end marker ends the
--- section at the end of the document.
+-- section at the end of the document. The pass also records whether the
+-- document carries a `title-page` div, and drops that div from the body:
+-- the template prints the title page from the metadata alone, so the body
+-- carries only the page-break companion that starts the next page.
 function Pandoc(doc)
   local blocks = pandoc.List()
   local i = 1
@@ -460,6 +426,18 @@ function Pandoc(doc)
     else
       blocks:insert(block)
       i = i + 1
+    end
+  end
+  -- The title page is a template-level page: its flag goes to the template
+  -- as a metadata variable, and the div leaves the body. The template's
+  -- cover section carries the page break itself, so no pagebreak companion
+  -- goes out: an extra break after the cover would print an empty second
+  -- cover page.
+  for j, block in ipairs(blocks) do
+    if block.t == "Div" and component_class(block) == "title-page" then
+      doc.meta["has-title-page"] = pandoc.MetaBool(true)
+      blocks:remove(j)
+      break
     end
   end
   doc.blocks = blocks

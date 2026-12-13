@@ -17,8 +17,36 @@ $endif$
 $highlighting-css$
 /*PRINT-CSS*/
 </style>
+$if(footer-logo-svg)$
+<style>
+/* The operator-installed footer logo. This style rides after the print
+ * stylesheet, so it replaces the empty center box on every ordinary page.
+ * WeasyPrint cascades the page rules by source order, so the cover
+ * suppression is restated here after the element() rule; the named cover
+ * page keeps its empty margin boxes. */
+@page { @bottom-center { content: element(footerlogo); } }
+@page landscape { @bottom-center { content: element(footerlogo); } }
+@page cover { @bottom-center { content: none; } }
+</style>
+$endif$
 </head>
 <body class="markdown-body">
+$if(has-title-page)$
+$if(title)$
+<section class="title-page">
+<div class="title-page-rule"></div>
+<div class="title-page-group">
+<h1 class="title">$title$</h1>
+$if(subtitle)$<p class="subtitle">$subtitle$</p>$endif$
+$for(author)$<p class="author">$author$</p>$endfor$
+</div>
+<div class="title-page-foot">
+$if(footer-logo-svg)$<img class="cover-logo" src="$footer-logo-svg$" alt="" />$endif$
+$if(date)$<p class="date">$date$</p>$endif$
+</div>
+</section>
+$endif$
+$else$
 $if(title)$
 <header class="title-block">
 <h1 class="title">$title$</h1>
@@ -26,6 +54,10 @@ $if(subtitle)$<p class="subtitle">$subtitle$</p>$endif$
 $for(author)$<p class="author">$author$</p>$endfor$
 $if(date)$<p class="date">$date$</p>$endif$
 </header>
+$endif$
+$endif$
+$if(footer-logo-svg)$
+<img class="footer-logo" src="$footer-logo-svg$" alt="" />
 $endif$
 $if(toc)$
 <nav id="TOC" role="doc-toc">

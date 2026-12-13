@@ -9,6 +9,9 @@ pandoc-options: [toc, crossref]
 mermaid-brand: true
 ---
 
+::: title-page
+:::
+
 # Aufriss dieses Dokuments
 
 Dieses Beispiel zeigt jede Premium-Komponente des WeasyPrint-Backends mit
@@ -183,56 +186,10 @@ freibleibend, gültig 30 Tage ab Ausstellungsdatum. Stand: Dezember 2026.
 - [x] Kalkulation mit der Geschäftsleitung abstimmen
 - [ ] Angebot als PDF versenden
 
-::: kandidat
-Für dieses Mandat stellen wir Dr. Max Beispiel-Muster zur Verfügung. Er
-ist Interimsmanager mit Schwerpunkt Finance und Controlling und baut in
-seinen Mandaten Controlling-Bereiche auf.
-
-///
-
-![](assets/renderknecht_logo.png)
-
-**Dr. Max Beispiel-Muster**
-
-Interimsmanager Finance und Controlling
-
-Im Mandat: Konzept und Steuerung
-
-- Erfahrung | über zehn Jahre Controlling
-- Systeme | BMD, Power BI, SAP
-
-Certified Interim Manager mit Schwerpunkt Mittelstand.
-:::
-
-Die Team-Variante `kandidat-team` setzt mehrere Profilkarten nebeneinander;
-bei drei Karten umbricht die dritte in eine zweite Reihe.
-
-::: kandidat-team
-Für ein durchgängiges Team stellt dieselbe Besetzung beide Rollen
-nebeneinander dar. Jede Karte trägt Foto, Name, Rolle und Eckdaten.
-
-///
-
-![](assets/renderknecht_logo.png)
-
-**Dr. Max Beispiel-Muster**
-
-Interimsmanager Finance und Controlling
-
-- Erfahrung | über zehn Jahre Controlling
-- Systeme | BMD, Power BI, SAP
-
-///
-
-![](assets/renderknecht_logo.png)
-
-**Mag. Anna Muster**
-
-Managerin Monatsabschluss und Datenbasis
-
-- Erfahrung | 15 Jahre Rechnungswesen und Controlling
-- Systeme | SAP, DATEV, LucaNet
-:::
+Die Profilbausteine des Referenzwerkzeugs sind entfallen; ein Dokument,
+das noch einen `kandidat`-Block trägt, zeigt seinen Inhalt als
+gewöhnlichen Text. Das Beispiel zeigt daher nur noch die Unterschriften:
+den Vertrag mit zwei Parteien und das Angebotslayout mit einer Partei.
 
 ::: signature
 | Robert Kautzky | Dr. Anna-Marie Gegenbeispiel-Musterfrau |
