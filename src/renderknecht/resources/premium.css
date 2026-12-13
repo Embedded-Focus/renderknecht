@@ -1,0 +1,380 @@
+/* Premium layout components for the WeasyPrint PDF backend.
+ *
+ * The rules here extend print.css with the components that the premium
+ * Pandoc filter (premium.lua) emits: callouts, columns, KPI grids, formula
+ * strips, pricing and terms tables, floating sidebars, profile cards,
+ * signature blocks, cover-bottom blocks, standalone captions, fine print,
+ * task boxes, page breaks, and landscape sections.
+ *
+ * The palette and type match print.css: ink #242424, coral #ff6f64, muted
+ * olive #7c7b6f, pale tint #fffaf8, Raleway, and the packaged monospace
+ * font for code. Keep every color and font in sync with print.css.
+ *
+ * The filter owns the markup of each component, so every selector below
+ * names the class that the filter writes. A component whose class appears
+ * here must stay in the filter's component list, and the other way round.
+ */
+
+/* ---------- Callouts ---------------------------------------------------- */
+
+/* The info callouts carry only a colored left bar, the warning callouts add
+ * a tinted fill. The reference uses this two-level system: quiet info,
+ * stronger warnings. The title of a callout is its first bold line; the
+ * author writes it in Markdown, no extra markup. */
+.note,
+.tip,
+.warning,
+.danger,
+.error {
+  margin: 0.9em 0;
+  padding: 0.1em 0 0.1em 0.8em;
+}
+.note { border-left: 2pt solid #242424; }
+.tip { border-left: 2pt solid #ff6f64; }
+.warning {
+  border-left: 2pt solid #7c7b6f;
+  background: #fffaf8;
+  padding: 0.4em 0.8em;
+}
+.danger,
+.error {
+  border-left: 2pt solid #b3261e;
+  background: #fdf2f0;
+  padding: 0.4em 0.8em;
+}
+.danger strong,
+.error strong { color: #b3261e; }
+
+/* ---------- Lead, pull quote, highlights --------------------------------- */
+
+/* The lead paragraph opens a document: larger, in the muted olive. */
+.lead {
+  font-size: 13pt;
+  line-height: 1.5;
+  color: #7c7b6f;
+  margin: 0.8em 0 1.2em 0;
+}
+
+/* The pull quote is the visual anchor of a page: large, bold, coral. */
+.pullquote {
+  border-left: 3pt solid #ff6f64;
+  margin: 1.1em 0;
+  padding: 0.2em 0 0.2em 0.8em;
+  font-size: 16pt;
+  line-height: 1.35;
+  font-weight: 600;
+  color: #ff6f64;
+}
+
+/* The highlights are boxed statements, stronger than a callout. The accent
+ * variant swaps the frame color to coral. */
+.highlight,
+.highlight-accent {
+  border: 1pt solid #7c7b6f;
+  background: #fffaf8;
+  border-radius: 2pt;
+  margin: 1em 0;
+  padding: 0.6em 0.9em;
+  break-inside: avoid;
+}
+.highlight-accent { border-color: #ff6f64; }
+
+/* ---------- Sidebar ------------------------------------------------------ */
+
+/* The sidebar floats beside the running text, like a margin note. A box
+ * that does not fit on the current page moves whole to the next one. */
+.sidebar {
+  float: right;
+  width: 42mm;
+  margin: 0.2em 0 0.8em 1em;
+  padding: 0.6em 0.8em;
+  background: #fffaf8;
+  border-top: 2pt solid #ff6f64;
+  font-size: 9pt;
+  line-height: 1.45;
+  break-inside: avoid;
+}
+
+/* ---------- Caption and fine print --------------------------------------- */
+
+/* The standalone caption binds to the element above it with a thin coral
+ * top rule. The author writes the prefix ("Abb. 1:") into the text. */
+.caption {
+  font-size: 8.5pt;
+  color: #7c7b6f;
+  margin: 0.3em 0 1em 0;
+  padding-top: 3pt;
+  border-top: 0.5pt solid #ff6f64;
+}
+
+/* The fine print is quieter than the caption: smaller, no rule. */
+.fineprint {
+  font-size: 7.5pt;
+  color: #7c7b6f;
+  margin: 0.8em 0;
+  line-height: 1.4;
+}
+
+/* ---------- KPI grid ------------------------------------------------------ */
+
+/* One row of value tiles: large value, small label, coral edge. Long rows
+ * wrap; unequal tile counts share the width evenly. */
+.kpi-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6mm;
+  margin: 1em 0;
+}
+.kpi {
+  flex: 1 1 30mm;
+  border-left: 2pt solid #ff6f64;
+  padding-left: 6pt;
+  break-inside: avoid;
+}
+.kpi > :first-child {
+  font-size: 16pt;
+  font-weight: 600;
+  color: #242424;
+  margin: 0;
+  overflow-wrap: break-word;
+}
+.kpi > :not(:first-child) {
+  font-size: 7pt;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #7c7b6f;
+  margin: 2pt 0 0 0;
+}
+
+/* ---------- Formula strip ------------------------------------------------- */
+
+/* A calculation as set text: terms and operators side by side, the label
+ * under each value. The result term is darker with a coral underline; the
+ * open term keeps a dashed placeholder until a value arrives. Long chains
+ * wrap to the next line. */
+.formula {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4mm;
+  margin: 1em 0;
+}
+.formula .term {
+  break-inside: avoid;
+}
+.formula .term > :first-child {
+  font-size: 13pt;
+  font-weight: 600;
+  color: #242424;
+  margin: 0;
+  overflow-wrap: break-word;
+}
+.formula .term > :not(:first-child) {
+  font-size: 7pt;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #7c7b6f;
+  margin: 2pt 0 0 0;
+}
+.formula .term-operator > :first-child {
+  font-size: 12pt;
+  font-weight: 400;
+  color: #7c7b6f;
+  padding-top: 0.1em;
+}
+.formula .term-result > :first-child {
+  border-bottom: 1.5pt solid #ff6f64;
+  padding-bottom: 3pt;
+  display: inline-block;
+}
+.formula .term-open > :first-child {
+  border-bottom: 1pt dashed #7c7b6f;
+  padding-bottom: 2pt;
+  min-width: 14mm;
+}
+
+/* ---------- Columns -------------------------------------------------------- */
+
+/* Real text columns. The filter splits the content on `///` or `---` into
+ * column divs. Hyphenation keeps the narrow columns even; the document
+ * language (front-matter `lang`) selects the hyphenation patterns. */
+.columns,
+.columns-outer {
+  display: flex;
+  gap: 8mm;
+  margin: 1em 0;
+}
+.columns .column,
+.columns-outer .column {
+  flex: 1;
+  hyphens: auto;
+}
+/* The outer variant right-aligns the last column, so two-party blocks sit
+ * on the outer edges of the type area like the header and footer do. */
+.columns-outer .column:last-child { text-align: right; }
+
+/* ---------- Pricing and terms tables --------------------------------------- */
+
+/* The pricing table is a normal Markdown table inside the div; the header
+ * row gets the ink as a full bar and the last row reads as the sum. */
+.pricing table { margin: 0.4em 0 0 0; }
+.pricing thead th {
+  background: #242424;
+  color: #fffaf8;
+  border-bottom: none;
+  padding: 4pt 6pt;
+}
+.pricing tbody tr:last-child {
+  font-weight: 600;
+  border-top: 1pt solid #242424;
+  border-bottom: none;
+}
+.pricing tbody tr:last-child td { padding-top: 5pt; }
+
+/* The terms table is a quiet definition list: small type, hairline row
+ * rules, no zebra, no header emphasis. The first Markdown row is part of
+ * the list, not a header. */
+.terms table { font-size: 8pt; margin: 0.4em 0 0 0; }
+.terms thead { display: none; }
+.terms th,
+.terms td {
+  border-bottom: 0.4pt solid #e2e0dc;
+  padding: 3pt 6pt 3pt 0;
+}
+.terms tbody tr:nth-child(even) { background: none; }
+.terms tbody tr:last-child { border-bottom: none; }
+.terms td:first-child { font-weight: 600; color: #242424; width: 28%; }
+.terms td:last-child { color: #7c7b6f; }
+
+/* ---------- Profiles -------------------------------------------------------- */
+
+/* The candidate card: the photo floats, the text wraps beside it. A short
+ * coral rule under the name binds the card. */
+.profile { break-inside: avoid; margin: 0.8em 0; }
+.profile img {
+  float: left;
+  width: 28mm;
+  height: 34mm;
+  object-fit: cover;
+  margin: 0 5mm 3pt 0;
+}
+.profile > p:first-child { margin: 0; }
+.profile strong:first-child { font-size: 11pt; }
+
+/* The team variant: every profile floats to half width, so two cards sit
+ * side by side; three cards wrap to a second row. */
+.kandidat-team .profile {
+  float: left;
+  width: 46%;
+  margin-right: 4%;
+}
+.kandidat-team .profile:nth-child(2n) { margin-right: 0; }
+.kandidat-team::after { content: ""; display: block; clear: both; }
+
+/* ---------- Signature block -------------------------------------------------- */
+
+/* One party per column: the lines above the line, then the signature rule
+ * and its caption. The first party carries the date caption, the last one
+ * the signature caption; a single party signs over one line. */
+.signature {
+  display: flex;
+  gap: 12mm;
+  margin: 1.4em 0 0.6em 0;
+}
+.signature-party { flex: 1; }
+.signature-party > p { margin: 0 0 1pt 0; }
+.signature-party::after {
+  content: "Unterschrift";
+  display: block;
+  margin-top: 13mm;
+  border-top: 0.75pt solid #242424;
+  padding-top: 3pt;
+  font-size: 7pt;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #7c7b6f;
+}
+.signature-party:first-child::after { content: "Datum, Ort"; }
+.signature > .signature-party:only-child::after { content: "Unterschrift"; }
+
+/* ---------- Cover bottom ------------------------------------------------------ */
+
+/* The block anchors at the bottom of the current page and the page breaks
+ * after it. It reserves no space: running text can reach under it, so put
+ * it on a page with room at the foot, typically the cover. */
+.cover-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  break-after: page;
+}
+
+/* ---------- Page breaks and landscape sections -------------------------------- */
+
+/* The comment markers of a CLI render become these divs. Adjacent breaks
+ * collapse: an empty div produces no page of its own. */
+.pagebreak { break-after: page; }
+
+/* The landscape section prints on named landscape pages; the next block
+ * returns to the portrait page automatically. The footer boxes of the
+ * named page match the portrait footer. */
+@page landscape {
+  size: A4 landscape;
+  margin: 20mm 18mm 20mm 18mm;
+  @bottom-left {
+    content: string(runningtitle);
+    font-family: "Raleway", "Liberation Sans", "DejaVu Sans", sans-serif;
+    font-size: 7pt;
+    letter-spacing: 0.04em;
+    color: #7c7b6f;
+    vertical-align: top;
+    border-top: 0.5pt solid #d4d2ce;
+    padding-top: 5pt;
+  }
+  @bottom-center {
+    content: "";
+    border-top: 0.5pt solid #d4d2ce;
+  }
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font-family: "Raleway", "Liberation Sans", "DejaVu Sans", sans-serif;
+    font-size: 7pt;
+    letter-spacing: 0.04em;
+    color: #7c7b6f;
+    vertical-align: top;
+    border-top: 0.5pt solid #d4d2ce;
+    padding-top: 5pt;
+  }
+}
+.landscape { page: landscape; }
+
+/* ---------- Task boxes --------------------------------------------------------- */
+
+/* The filter wraps every task item in a div whose class carries the state;
+ * these rules draw the box and dim the finished tasks. */
+ul.task-list,
+div.task-list ul {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.6em 0;
+}
+.task-open::before,
+.task-done::before {
+  content: "";
+  display: inline-block;
+  width: 7pt;
+  height: 7pt;
+  border: 0.75pt solid #7c7b6f;
+  border-radius: 1.5pt;
+  margin-right: 5pt;
+  vertical-align: -0.5pt;
+}
+.task-done {
+  color: #7c7b6f;
+  text-decoration: line-through;
+}
+.task-done::before {
+  background: #ff6f64;
+  border-color: #ff6f64;
+}

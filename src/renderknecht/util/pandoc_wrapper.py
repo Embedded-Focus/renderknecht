@@ -223,6 +223,12 @@ def determine_pandoc_print_arguments(
     return pandoc_args + [
         "--template",
         str(_RESOURCES / "pdf-template.html"),
+        # The premium print components (callouts, columns, KPI grids, ...).
+        # The filter also sanitizes the div attributes on the web route; the
+        # web renderer signals that route with an environment variable that
+        # the filter reads.
+        "--lua-filter",
+        str(_RESOURCES / "premium.lua"),
         # pygments makes pandoc mark up the code tokens with span classes;
         # the print stylesheet colors them. "idiomatic" would leave the
         # markup to a JavaScript highlighter, and the document carries no

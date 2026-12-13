@@ -1,0 +1,207 @@
+"""Tests for the premium layout components of the WeasyPrint path.
+
+The filter and the stylesheet are data, so these tests pin the contract
+that the renderer and the docs rely on: the filter is wired into the print
+arguments, every component class the stylesheet styles is also one the
+filter knows, and the marker handling and the web policy behave as
+documented. The pandoc runs use the real filter through pandoc, like a
+render does.
+"""
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from renderknecht.renderers import weasyprint as weasyprint_backend
+from renderknecht.util.pandoc_wrapper import determine_pandoc_print_arguments
+
+#: Repository root, for paths into the resources and the examples.
+_ROOT = Path(__file__).resolve().parent.parent
+
+_FILTER = _ROOT / "src" / "renderknecht" / "resources" / "premium.lua"
+_STYLESHEET = _ROOT / "src" / "renderknecht" / "resources" / "premium.css"
+
+
+def _run_filter(markdown: str, *, web: bool = False) -> str:
+    """Run the premium filter over Markdown and return pandoc's HTML.
+
+    :param markdown: The Markdown source.
+    :param web: Whether to run under the web policy, which strips the
+        attributes of divs and spans.
+    :returns: The HTML5 output of pandoc.
+    """
+    env = dict(os.environ)
+    if web:
+        env[weasyprint_backend.WEB_POLICY_ENV] = "1"
+    command = [
+        "pandoc",
+        "-f",
+        "markdown+citations+grid_tables+implicit_figures+table_captions+tex_math_dollars+task_lists",
+        "-t",
+        "html5",
+        "--lua-filter",
+        str(_FILTER),
+    ]
+    process = subprocess.run(  # noqa: S603
+        command,
+        input=markdown.encode(),
+        capture_output=True,
+        env=env,
+    )
+    assert process.returncode == 0, process.stderr.decode()
+    return process.stdout.decode()
+
+
+def test_print_arguments_carry_the_premium_filter() -> None:
+    """The print path must run the premium filter on every render."""
+    args = determine_pandoc_print_arguments({})
+    filter_idx = args.index("--lua-filter")
+    assert args[filter_idx + 1].endswith("premium.lua")
+
+
+def test_stylesheet_styles_every_component_class_the_filter_knows() -> None:
+    """Filter and stylesheet must name the same component classes."""
+    filter_text = _FILTER.read_text()
+    css_text = _STYLESHEET.read_text()
+    # The classes come from the Lua table; every quoted word on those lines
+    # is a component class.
+    in_table = False
+    filter_classes: set[str] = set()
+    for line in filter_text.splitlines():
+        if line.startswith("local component_classes"):
+            in_table = True
+            continue
+        if in_table:
+            if line.startswith("}"):
+                break
+            for word in line.replace('"', " ").replace(",", " ").split():
+                filter_classes.add(word)
+    for name in filter_classes:
+        assert name in css_text, f"premium.css does not style {name!r}"
+
+
+def test_columns_split_on_separator_into_column_divs() -> None:
+    """The `///` separator must split a columns block into column divs."""
+    html = _run_filter("::: columns\nleft\n\n///\n\nright\n:::\n")
+    assert html.count('<div class="column">') == 2
+    assert "///" not in html
+
+
+def test_columns_accept_a_thematic_break_as_separator() -> None:
+    """A `---` line separates columns like the `///` line does."""
+    html = _run_filter("::: columns\nleft\n\n---\n\nright\n:::\n")
+    assert html.count('<div class="column">') == 2
+
+
+def test_kpi_grid_splits_items_into_value_and_label() -> None:
+    """Each bullet item becomes one kpi div with the value and the label."""
+    html = _run_filter("::: kpi-grid\n- 12 | Pads\n- 4 | Backends\n:::\n")
+    assert html.count('<div class="kpi">') == 2
+    assert "12" in html and "Pads" in html
+
+
+def test_formula_marks_operator_result_and_open_terms() -> None:
+    """Operators, the result term, and the open placeholder get their class."""
+    markdown = "::: formula\n- 2 | Tage\n- ×\n- offen | Wert\n- =\n- 10 | Summe\n:::\n"
+    html = _run_filter(markdown)
+    assert '<div class="term-operator">' in html
+    assert '<div class="term term-result">' in html
+    assert '<div class="term term-open">' in html
+
+
+def test_signature_reads_one_party_per_table_column() -> None:
+    """Each table column becomes one signature-party div, head row first."""
+    markdown = "::: signature\n| Ada | Bob |\n|---|---|\n| CTO | CEO |\n:::\n"
+    html = _run_filter(markdown)
+    assert html.count('<div class="signature-party">') == 2
+    assert html.index("Ada") < html.index("CTO")
+
+
+def test_profile_blocks_split_into_intro_and_cards() -> None:
+    """A kandidat block keeps the intro text and wraps each card in a div."""
+    markdown = "::: kandidat\nIntro\n\n///\n\n**Name**\n\nRolle\n:::\n"
+    html = _run_filter(markdown)
+    assert "Intro" in html
+    assert html.count('<div class="profile">') == 1
+
+
+def test_nested_cover_bottom_keeps_inner_columns() -> None:
+    """A cover-bottom block splits its columns and keeps the fineprint."""
+    markdown = (
+        "::: cover-bottom\n"
+        "::: columns\n**Für**\n\nKunde\n\n---\n\n**Von**\n\nBerater\n:::\n\n"
+        "::: fineprint\nVertraulich\n:::\n"
+        ":::\n"
+    )
+    html = _run_filter(markdown)
+    assert '<div class="cover-bottom">' in html
+    assert '<div class="columns">' in html
+    assert '<div class="fineprint">' in html
+
+
+def test_pagebreak_marker_becomes_a_pagebreak_div() -> None:
+    """The comment marker turns into the div that print.css breaks on."""
+    html = _run_filter("a\n\n<!-- pagebreak -->\n\nb\n")
+    assert '<div class="pagebreak">' in html
+
+
+def test_landscape_marker_wraps_the_next_block() -> None:
+    """The single landscape marker wraps exactly the following block."""
+    markdown = "a\n\n<!-- landscape -->\n\n| x |\n|---|\n| 1 |\n\nb\n"
+    html = _run_filter(markdown)
+    assert html.count('<div class="landscape">') == 1
+    # The table sits inside the landscape div; the trailing text follows
+    # after the div closes.
+    assert html.index("<table") > html.index('<div class="landscape">')
+    assert html.index("<p>b</p>") > html.index("</table>")
+
+
+def test_landscape_pair_wraps_every_block_between() -> None:
+    """The start/end pair wraps all blocks between the markers."""
+    markdown = "a\n\n<!-- landscape-start -->\n\nfirst\n\nsecond\n\n<!-- landscape-end -->\n\nb\n"
+    html = _run_filter(markdown)
+    assert html.count('<div class="landscape">') == 1
+    assert html.index("first") < html.index("second")
+    assert html.index("first") > html.index('<div class="landscape">')
+
+
+def test_web_policy_strips_div_and_span_attributes() -> None:
+    """On the web route, a pad cannot carry attributes into the document."""
+    markdown = '::: {.x onclick="steal()"}\nhi\n:::\n\n[mark]{.mark onclick="x()"}\n'
+    html = _run_filter(markdown, web=True)
+    assert "onclick" not in html
+    assert '<div class="x">' in html
+    # Classes survive, so the component styling keeps working.
+    assert "mark" in html
+
+
+def test_cli_route_keeps_div_and_span_attributes() -> None:
+    """Without the web policy, attributes pass through untouched."""
+    markdown = '[mark]{.mark onclick="x()"}\n'
+    html = _run_filter(markdown)
+    assert "onclick" in html
+
+
+def test_task_list_swaps_checkbox_characters_for_classes() -> None:
+    """Task items become divs whose classes the print stylesheet draws."""
+    markdown = "- [ ] offen\n- [x] fertig\n"
+    html = _run_filter(markdown)
+    assert '<div class="task-open">' in html
+    assert '<div class="task-done">' in html
+    assert "<input" not in html
+
+
+def test_render_markdown_weasyprint_renders_premium_components(tmp_path: Path) -> None:
+    """A real render carries the component markup through to the PDF."""
+    pytest.importorskip("weasyprint")
+    markdown = (
+        "---\ntitle: Components\n---\n\n"
+        "::: tip\n**Tipp**\n\nEin Tipp.\n:::\n\n"
+        "::: kpi-grid\n- 12 | Pads\n- 4 | Backends\n:::\n\n"
+        "- [ ] offen\n- [x] fertig\n"
+    )
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
+    assert pdf.startswith(b"%PDF")

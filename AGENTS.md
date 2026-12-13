@@ -260,6 +260,11 @@ carries the license text and lands next to the fonts in the image. Each
 runtime stage proves the family name with `fc-match`. A render on a host
 without the font falls back to Liberation Sans.
 
+The WeasyPrint path also loads the premium component layer:
+`resources/premium.lua` rewrites named fenced divs into the layout markup
+and `resources/premium.css` positions it. The web render runs the same
+layer with the attribute-stripping web policy on.
+
 ## Diagram rendering
 
 `embed_diagrams()` in `renderers/pandoc.py` renders diagram blocks before pandoc

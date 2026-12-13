@@ -771,6 +771,31 @@ def render_mermaid(markup: str) -> bytes:
 #: attributes that use double quotes.
 MERMAID_HTML_FONT_FAMILY = "Arial, Liberation Sans, sans-serif"
 
+#: The Mermaid theme configuration of the branded print look. A WeasyPrint
+#: render whose front matter sets `mermaid-brand: true` sends this config to
+#: mmdc, so the diagram colors match the palette of the print stylesheet
+#: (ink #242424, coral #ff6f64, pale tint #fffaf8). The font names Raleway
+#: first, because both container images install it; the fallback keeps the
+#: labels readable in environments without the font. The config is a theme
+#: variable set only: it works for every diagram type, unlike the per-type
+#: keys of a full theme.
+MERMAID_BRAND_CONFIG: dict = {
+    "theme": "base",
+    "themeVariables": {
+        "fontFamily": "Raleway, Arial, Liberation Sans, sans-serif",
+        "primaryColor": "#fffaf8",
+        "primaryTextColor": "#242424",
+        "primaryBorderColor": "#242424",
+        "lineColor": "#242424",
+        "secondaryColor": "#f5ece8",
+        "tertiaryColor": "#fffaf8",
+        "clusterBkg": "#fffaf8",
+        "edgeLabelBackground": "#fffaf8",
+        "noteBkgColor": "#fffaf8",
+        "noteBorderColor": "#ff6f64",
+    },
+}
+
 
 def render_mermaid_svg(markup: str, theme: str, *, look: str) -> str:
     """Render a Mermaid block to an SVG with the named Mermaid theme and look.

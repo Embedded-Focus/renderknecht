@@ -53,6 +53,17 @@ from . import html, pandoc
 #: gap at the cost of render time and file size.
 MERMAID_PRINT_SCALE = 2
 
+#: Front-matter key that switches the Mermaid diagrams of a WeasyPrint
+#: render to the brand palette of the print stylesheet. The key belongs to
+#: the print path: the web render drops it with the rest of the unapproved
+#: metadata, and the LaTeX path keeps its own diagram look.
+MERMAID_BRAND_KEY = "mermaid-brand"
+
+#: Environment variable that tells the premium pandoc filter to run under
+#: the web policy. The web render sets it for its pandoc run; the filter
+#: then strips the attributes of untrusted divs and spans.
+WEB_POLICY_ENV = "RENDERKNECHT_WEB_POLICY"
+
 #: The fetcher type that the WeasyPrint Python API accepts as
 #: ``url_fetcher``. The real class, ``weasyprint.urls.URLFetcher``, is only
 #: importable when the optional dependency is installed, so the type lives
@@ -81,7 +92,7 @@ def _load_weasyprint() -> ModuleType:
         ) from error
 
 
-def render_mermaid_png(markup: str) -> bytes:
+def render_mermaid_png(markup: str, *, brand: bool = False) -> bytes:
     """Render a Mermaid block to a PNG at print resolution with mmdc.
 
     WeasyPrint renders SVG with its own engine, which drops the text inside
@@ -92,12 +103,18 @@ def render_mermaid_png(markup: str) -> bytes:
     so both PDF backends show the same diagram look.
 
     :param markup: Mermaid source code.
+    :param brand: Whether to render with the brand palette of the print
+        stylesheet (the `mermaid-brand` front-matter key). The branded
+        config sets the Mermaid theme variables and the label font, so a
+        diagram matches the print look.
     :returns: The diagram as PNG bytes.
     :raises FileNotFoundError: if ``mmdc`` is not on PATH.
     :raises subprocess.CalledProcessError: if mmdc rejects the input, for
         example on invalid Mermaid syntax.
     """
-    return pandoc._run_mmdc(markup, ".png", None, scale=MERMAID_PRINT_SCALE)
+    return pandoc._run_mmdc(
+        markup, ".png", pandoc.MERMAID_BRAND_CONFIG if brand else None, scale=MERMAID_PRINT_SCALE
+    )
 
 
 def _data_url(mime_type: str, payload: bytes) -> str:
@@ -110,15 +127,27 @@ def _data_url(mime_type: str, payload: bytes) -> str:
     return f"data:{mime_type};base64," + base64.b64encode(payload).decode("ascii")
 
 
+def print_diagram_renderers(brand: bool) -> dict[str, Callable[[str], str]]:
+    """Build the diagram renderer map for one print render.
+
+    :param brand: Whether the Mermaid renderer uses the brand palette of the
+        print stylesheet. GraphViz and PlantUML are unaffected: their colors
+        come from the diagram source, not from a theme.
+    :returns: The renderer map, in the shape of
+        :data:`PRINT_DIAGRAM_RENDERERS`.
+    """
+    return {
+        "graphviz": lambda markup: _data_url("image/svg+xml", pandoc.render_graphviz(markup).encode()),
+        "mermaid": lambda markup: _data_url("image/png", render_mermaid_png(markup, brand=brand)),
+        "plantuml": lambda markup: _data_url("image/svg+xml", pandoc.render_plantuml(markup).encode()),
+    }
+
+
 #: The diagram renderers of the print path, keyed by fence language like
 #: :data:`renderknecht.renderers.pandoc.TOOLS`. Each renderer returns the URL
 #: that the Markdown image reference carries. The fence regex comes from
 #: :data:`pandoc.TOOLS`, so every fence listed there is valid here too.
-PRINT_DIAGRAM_RENDERERS: dict[str, Callable[[str], str]] = {
-    "graphviz": lambda markup: _data_url("image/svg+xml", pandoc.render_graphviz(markup).encode()),
-    "mermaid": lambda markup: _data_url("image/png", render_mermaid_png(markup)),
-    "plantuml": lambda markup: _data_url("image/svg+xml", pandoc.render_plantuml(markup).encode()),
-}
+PRINT_DIAGRAM_RENDERERS: dict[str, Callable[[str], str]] = print_diagram_renderers(brand=False)
 
 #: Diagram tools that the untrusted web render accepts. The set is empty:
 #: no diagram tool runs on this route until each one runs under restricted
@@ -183,7 +212,12 @@ def embed_upload_images(markdown: str, uploads_root: Path) -> str:
     return re.sub(r"(?<=[\"'(<\s])(?:https?://[^/\s)\"<>]+)?(/uploads/)([^\s)\"<>]+)", replace, markdown)
 
 
-def embed_diagrams_weasyprint(markdown: str, *, allowed_tools: frozenset[str] | None = None) -> str:
+def embed_diagrams_weasyprint(
+    markdown: str,
+    *,
+    allowed_tools: frozenset[str] | None = None,
+    brand: bool = False,
+) -> str:
     """Replace diagram code blocks with image references to data URLs.
 
     The fence parsing and the caption/attribute handling are the PDF path's
@@ -201,10 +235,13 @@ def embed_diagrams_weasyprint(markdown: str, *, allowed_tools: frozenset[str] | 
     :param markdown: Markdown to process.
     :param allowed_tools: Fence languages this render may run, or None to run
         every tool in :data:`PRINT_DIAGRAM_RENDERERS` (the CLI behavior).
+    :param brand: Whether the Mermaid diagrams render with the brand palette
+        of the print stylesheet (the `mermaid-brand` front-matter key).
     :returns: Markdown with diagram blocks replaced by image references or
         notes.
     :raises subprocess.CalledProcessError: if a diagram command fails.
     """
+    renderers = print_diagram_renderers(brand) if brand else PRINT_DIAGRAM_RENDERERS
 
     def replace(match: re.Match) -> str:
         tool = match.group(1)
@@ -212,7 +249,7 @@ def embed_diagrams_weasyprint(markdown: str, *, allowed_tools: frozenset[str] | 
             logging.warning("Skipped a %s diagram: not supported on this render route", tool)
             return _web_unsupported_note(tool)
         caption = match.group(3) if match.group(3) else ""
-        url = PRINT_DIAGRAM_RENDERERS[tool](match.group(6))
+        url = renderers[tool](match.group(6))
         return pandoc.diagram_image(caption, url, match.group(5) or "")
 
     return pandoc.diagram_fence_pattern().sub(replace, markdown)
@@ -415,16 +452,24 @@ def render_markdown_weasyprint(
         assert match is not None  # prepare_markdown_html guarantees a block
         markdown = markdown[match.end() :]
         metadata_file = _approved_metadata_file(metadata, metadata_dir)
-    markdown = embed_diagrams_weasyprint(markdown, allowed_tools=allowed_tools)
+    markdown = embed_diagrams_weasyprint(
+        markdown, allowed_tools=allowed_tools, brand=bool(metadata.get(MERMAID_BRAND_KEY))
+    )
     markdown = pandoc.append_references(markdown, metadata)
 
     try:
         command = determine_pandoc_print_arguments(metadata, raw_html=raw_html, metadata_file=metadata_file)
+        # The web policy flag tells the premium filter to strip the
+        # attributes of untrusted divs and spans. The CLI render keeps them.
+        env = dict(os.environ)
+        if metadata_keys is not None:
+            env[WEB_POLICY_ENV] = "1"
         process = pandoc.subprocess.Popen(  # noqa: S603
             command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            env=env,
         )
         stdout, stderr = process.communicate(input=markdown.encode())
         if process.returncode != 0:
@@ -440,10 +485,14 @@ def render_markdown_weasyprint(
         # class pandoc emits is colored and the palette matches the HTML
         # export. It rides after print.css here, and its selectors carry the
         # `markdown-body` class of the print template, so they win over the
-        # default pygments colors that pandoc inlines.
+        # default pygments colors that pandoc inlines. premium.css rides
+        # last: its rules position the premium layout components and must
+        # win over the base print rules they extend.
         (pandoc._RESOURCES / "print.css").read_text()
         + "\n"
-        + (pandoc._RESOURCES / "syntax-light.css").read_text(),
+        + (pandoc._RESOURCES / "syntax-light.css").read_text()
+        + "\n"
+        + (pandoc._RESOURCES / "premium.css").read_text(),
     )
     document = weasyprint_module.HTML(
         string=html_document,

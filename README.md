@@ -129,6 +129,22 @@ renderknecht-wrapper --pdf-backend weasyprint < examples/rendering-reference.md 
 renderknecht-wrapper --format html < examples/rendering-reference.md > reference.html
 ```
 
+The WeasyPrint backend also carries premium layout components: callouts,
+KPI grids, formula strips, columns, floating sidebars, profile cards,
+signature blocks, cover-bottom blocks, page breaks, and landscape
+sections. The [premium component example](examples/premium-components.md)
+shows every component with original content:
+
+```sh
+renderknecht-wrapper --pdf-backend weasyprint \
+    < examples/premium-components.md > premium-components.pdf
+```
+
+A document from the premium reference tool needs a small syntax
+migration. The [migration guide](examples/migrate-to-premium.md) maps
+each pattern of that tool to the renderknecht syntax and explains the
+differences of the web route.
+
 Or choose it for every render with the environment:
 
 ```sh
@@ -169,6 +185,27 @@ A local render outside the container uses Raleway when the operating system
 provides it. Without the font, the render falls back to Liberation Sans and
 keeps the layout. Code stays in the packaged monospace font of the image in
 every environment.
+
+### Premium layout components of the WeasyPrint PDFs
+
+Beyond the shared elements, the WeasyPrint backend renders premium layout
+components from named Pandoc fenced divs: callouts (`note`, `tip`,
+`warning`, `danger`, `error`), `lead`, `pullquote`, `highlight`,
+`highlight-accent`, `sidebar`, `caption`, `fineprint`, `kpi-grid`,
+`formula`, `columns`, `columns-outer`, `kandidat`, `kandidat-team`,
+`cover-bottom`, and `signature`. Comment markers add page breaks
+(`<!-- pagebreak -->`) and landscape sections (`<!-- landscape -->`,
+`<!-- landscape-start -->` / `<!-- landscape-end -->`) in CLI renders.
+The front-matter key `mermaid-brand: true` renders Mermaid diagrams in the
+print palette.
+
+The components are print-only: the LaTeX backend and the HTML export show
+their content in plain form. The web render supports the fenced divs but
+not the comment markers, because raw HTML never passes the web route; it
+also strips div and span attributes that a pad carries. The [premium
+component example](examples/premium-components.md) demonstrates every
+component, and the [migration guide](examples/migrate-to-premium.md) maps
+the syntax patterns of the premium reference tool to this syntax.
 
 ### The slim image
 
