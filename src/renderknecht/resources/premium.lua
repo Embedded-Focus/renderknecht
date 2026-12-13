@@ -123,20 +123,30 @@ local function item_inlines(item)
   return inlines
 end
 
+-- Remove leading and trailing Space inlines from a list.
+local function trim_spaces(inlines)
+  while #inlines > 0 and inlines[1].t == "Space" do table.remove(inlines, 1) end
+  while #inlines > 0 and inlines[#inlines].t == "Space" do table.remove(inlines) end
+  return inlines
+end
+
 -- Split inlines at the first top-level pipe into value and label. The item
 -- syntax is `- value | label`; the pipe of the separator is its own Str.
+-- Both parts are trimmed, because the stylesheet sizes the value underline
+-- and the open placeholder from the value text.
 local function split_value_label(inlines)
   for i, inline in ipairs(inlines) do
     if inline.t == "Str" then
       local head, tail = inline.text:match("^(.-)%|(.-)$")
       if head ~= nil then
+        head = head:match("^%s*(.-)%s*$") or ""
         local value = pandoc.List()
         local label = pandoc.List()
         for j = 1, i - 1 do value:insert(inlines[j]) end
         if head ~= "" then value:insert(pandoc.Str(head)) end
         for j = i + 1, #inlines do label:insert(inlines[j]) end
-        if tail ~= "" then label:insert(1, pandoc.Str(tail)) end
-        return value, label
+        if tail ~= "" then label:insert(1, pandoc.Str(tail:match("^%s*(.-)%s*$"))) end
+        return trim_spaces(value), trim_spaces(label)
       end
     end
   end
@@ -152,11 +162,14 @@ local function value_text(inlines)
   return table.concat(text, "")
 end
 
--- One tile or term: a div with the value line and, when present, the label.
+-- One tile or term: a div with the value paragraph and, when present, the
+-- label paragraph. Paragraphs, not plain blocks: the writer wraps a Para
+-- in a <p> element, and the stylesheet styles the value and the label as
+-- separate children of the tile.
 local function value_label_div(classes, value, label)
   local blocks = pandoc.List()
-  blocks:insert(pandoc.Plain(value))
-  if label and #label > 0 then blocks:insert(pandoc.Plain(label)) end
+  blocks:insert(pandoc.Para(value))
+  if label and #label > 0 then blocks:insert(pandoc.Para(label)) end
   return pandoc.Div(blocks, pandoc.Attr("", classes, {}))
 end
 
@@ -223,10 +236,27 @@ local function profile_children(el)
   return intro, profiles
 end
 
--- signature: one party div per table column. The rows of a column are its
--- lines above the signature line; empty cells keep the line positions.
+-- The two signature fields of one party: a narrow date/place field and a
+-- wider signature field, left-weighted. The stylesheet draws the rule and
+-- the caption of each field.
+local function signature_fields_div()
+  return pandoc.Div(
+    {
+      pandoc.Div({}, pandoc.Attr("", {"signature-date"}, {})),
+      pandoc.Div({}, pandoc.Attr("", {"signature-sign"}, {})),
+    },
+    pandoc.Attr("", {"signature-fields"}, {})
+  )
+end
+
+-- signature: one party div per table column. The rows of a column are the
+-- party's lines above the fields; empty cells keep the line positions.
+-- Each party gets the two fields of the reference layouts: a narrow
+-- "Datum, Ort" field and a wider "Unterschrift" field, side by side and
+-- left-weighted. The renderer generates the fields, so the table carries
+-- only the data lines (name, role, company, prefill text).
 local function signature_children(el)
-  local columns = pandoc.List() -- one list of line lists per party
+  local columns = pandoc.List() -- one list of block lists per party
   local rows = pandoc.List()
   for _, body in ipairs(el.content) do
     if body.t == "Table" then
@@ -244,7 +274,7 @@ local function signature_children(el)
   for _, row in ipairs(rows) do
     for i, cell in ipairs(row.cells) do
       if columns[i] == nil then columns[i] = pandoc.List() end
-      -- A cell holds the blocks of one table cell; each Plain is one line
+      -- A cell holds the blocks of one table cell; each block is one line
       -- of the party block. Empty cells contribute nothing.
       for _, block in ipairs(cell.content) do
         columns[i]:insert(block)
@@ -253,6 +283,7 @@ local function signature_children(el)
   end
   local divs = pandoc.List()
   for _, blocks in ipairs(columns) do
+    blocks:insert(signature_fields_div())
     divs:insert(pandoc.Div(blocks, pandoc.Attr("", {"signature-party"}, {})))
   end
   return divs
@@ -265,32 +296,38 @@ end
 -- highlighting (kw, st, ...) and of the components keep working.
 local WEB_POLICY = os.getenv("RENDERKNECHT_WEB_POLICY") == "1"
 
--- Task lists: replace the box characters with wrapper divs whose classes
--- the print stylesheet draws. The writer loses its own checkbox markup once
--- the characters are gone, so the filter wraps the list itself.
+-- Task lists: swap the box character that the task_lists reader puts at
+-- the head of the first block for wrapper divs whose classes the print
+-- stylesheet draws. Only that character is removed; the rest of the item
+-- keeps its block structure, so nested lists and following paragraphs
+-- survive inside the item.
 local function transform_task_list(el)
   local is_task = false
   local items = pandoc.List()
   for _, item in ipairs(el.content) do
-    local inlines = item_inlines(item)
     local state = nil
-    if #inlines > 0 and inlines[1].t == "Str" then
-      if inlines[1].text == "☐" then
+    local first = item[1]
+    if first ~= nil and (first.t == "Plain" or first.t == "Para")
+       and #first.content > 0 and first.content[1].t == "Str" then
+      if first.content[1].text == "☐" then
         state = "task-open"
         is_task = true
-      elseif inlines[1].text == "☒" then
+      elseif first.content[1].text == "☒" then
         state = "task-done"
         is_task = true
       end
+      if state then
+        table.remove(first.content, 1)
+        while #first.content > 0 and first.content[1].t == "Space" do
+          table.remove(first.content, 1)
+        end
+        -- The label was the only content of the first block; drop the
+        -- empty block so the following blocks keep their spacing.
+        if #first.content == 0 then table.remove(item, 1) end
+      end
     end
     if state then
-      table.remove(inlines, 1)
-      while #inlines > 0 and inlines[1].t == "Space" do
-        table.remove(inlines, 1)
-      end
-      item = {pandoc.Plain(inlines)}
-      local wrapped = pandoc.Div(item, pandoc.Attr("", {state}, {}))
-      items:insert({wrapped})
+      items:insert({pandoc.Div(item, pandoc.Attr("", {state}, {}))})
     else
       items:insert(item)
     end
@@ -315,8 +352,15 @@ function Div(el)
   -- Only the component class survives; attributes never do.
   el.attr = pandoc.Attr("", {name}, {})
 
-  if name == "columns" or name == "columns-outer" or name == "cover-bottom" then
+  if name == "columns" or name == "columns-outer" then
     el.content = split_sections(el.content, "column")
+  elseif name == "cover-bottom" then
+    el.content = split_sections(el.content, "column")
+    -- The anchored block itself is out of the page flow, so its own
+    -- break-after would not fire. A sibling in the normal flow carries the
+    -- page break; see the .pagebreak and .cover-bottom rules.
+    local pagebreak = pandoc.Div({}, pandoc.Attr("", {"pagebreak"}, {}))
+    return {el, pagebreak}
   elseif name == "kpi-grid" then
     el.content = kpi_children(el)
   elseif name == "formula" then

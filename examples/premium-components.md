@@ -205,6 +205,48 @@ Certified Interim Manager mit Schwerpunkt Mittelstand.
 | Neue Ufer Consulting GmbH | Kunde AG |
 :::
 
+Der zweispaltige Block oben zeichnet zwei Parteien; jede Partei erhält ihr
+eigenes Datum-/Ort-Feld und ihr Unterschriftsfeld. Der einspaltige Block
+darunter ist das Layout eines Angebots: ein schmales Datum-/Ort-Feld und
+ein breiteres Unterschriftsfeld liegen nebeneinander, linksgewichtet.
+
+::: signature
+| Dr. Anna-Marie Gegenbeispiel-Musterfrau |
+|---|---|
+| Vorstand |
+| Kunde AG |
+:::
+
+<!-- pagebreak -->
+
+# Deckblatt-Baustein
+
+Der Cover-Bottom-Block verankert seinen Inhalt am unteren Rand der Seite,
+auf der er steht, und beginnt danach eine neue Seite. Der Umbruch gehört
+nicht zum Block selbst, sondern zu einem Begleiter im Seitensatzfluss, den
+der Renderer erzeugt; er greift daher auch dann, wenn der laufende Text
+bis dicht an den Block heranreicht. Der Block reserviert keinen Platz:
+Er steht auf einer Seite mit freiem Fuß, typischerweise auf dem Deckblatt.
+
+::: cover-bottom
+::: columns
+**Für**
+
+| Kunde GmbH
+| zH Frau Maxima Muster
+///
+**Erstellt von**
+
+| Neue Ufer Consulting GmbH
+| Beispielpromenade 7
+| 20354 Hamburg
+:::
+
+::: fineprint
+Alle Inhalte unterliegen der geschlossenen Vertraulichkeitsvereinbarung.
+:::
+:::
+
 <!-- pagebreak -->
 
 # Umbrüche, Querformat, Diagramme

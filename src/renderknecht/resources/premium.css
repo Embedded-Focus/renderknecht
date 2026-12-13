@@ -273,9 +273,11 @@
 
 /* ---------- Signature block -------------------------------------------------- */
 
-/* One party per column: the lines above the line, then the signature rule
- * and its caption. The first party carries the date caption, the last one
- * the signature caption; a single party signs over one line. */
+/* One party per column: the party's data lines, then the two fields of the
+ * reference layouts. Each field draws its own rule with the caption under
+ * it; the date field is narrow, the signature field wider (left-weighted),
+ * like the single-party layout of the reference. In the two-party layout
+ * every party gets the same pair of fields. */
 .signature {
   display: flex;
   gap: 12mm;
@@ -283,38 +285,55 @@
 }
 .signature-party { flex: 1; }
 .signature-party > p { margin: 0 0 1pt 0; }
-.signature-party::after {
-  content: "Unterschrift";
+.signature-fields {
+  display: flex;
+  gap: 8mm;
+  margin-top: 10mm;
+}
+.signature-date { flex: 1; }
+.signature-sign { flex: 2; }
+.signature-date::before,
+.signature-sign::before {
+  content: "";
   display: block;
-  margin-top: 13mm;
-  border-top: 0.75pt solid #242424;
+  height: 10mm;
+  border-bottom: 0.75pt solid #242424;
+}
+.signature-date::after,
+.signature-sign::after {
+  display: block;
   padding-top: 3pt;
   font-size: 7pt;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: #7c7b6f;
 }
-.signature-party:first-child::after { content: "Datum, Ort"; }
-.signature > .signature-party:only-child::after { content: "Unterschrift"; }
+.signature-date::after { content: "Datum, Ort"; }
+.signature-sign::after { content: "Unterschrift"; }
 
 /* ---------- Cover bottom ------------------------------------------------------ */
 
-/* The block anchors at the bottom of the current page and the page breaks
- * after it. It reserves no space: running text can reach under it, so put
- * it on a page with room at the foot, typically the cover. */
+/* The block anchors at the bottom of the current page. It sits out of the
+ * page flow, so the page break is not its own property: the filter emits a
+ * pagebreak sibling in the normal flow right after it, and that sibling
+ * breaks the page. The block reserves no space: running text can reach
+ * under it, so put it on a page with room at the foot, typically the
+ * cover. */
 .cover-bottom {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  break-after: page;
 }
 
 /* ---------- Page breaks and landscape sections -------------------------------- */
 
-/* The comment markers of a CLI render become these divs. Adjacent breaks
- * collapse: an empty div produces no page of its own. */
+/* The comment markers of a CLI render become these divs. A run of adjacent
+ * breaks collapses: WeasyPrint honors a forced break after an empty box,
+ * so every break div that directly follows another one drops its own break
+ * and the run produces exactly one page break. */
 .pagebreak { break-after: page; }
+.pagebreak + .pagebreak { break-after: auto; }
 
 /* The landscape section prints on named landscape pages; the next block
  * returns to the portrait page automatically. The footer boxes of the

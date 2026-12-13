@@ -184,18 +184,26 @@ Im Mandat: Konzept und Steuerung
 ```
 
 The cover-bottom block anchors its content at the foot of the page and
-breaks to a new page afterwards:
+breaks to a new page afterwards. The break does not belong to the block
+itself: the anchored block sits out of the page flow, so the renderer
+emits a page-break companion in the normal flow right after it. The break
+fires even when the running text reaches close above the block. The block
+reserves no space, so put it on a page with room at the foot, typically
+the cover:
 
 ```markdown
 ::: cover-bottom
 ::: columns
 **Für**
 
-Kunde GmbH
+| Kunde GmbH
+| zH Frau Maxima Muster
 ///
 **Erstellt von**
 
-Consulting GmbH
+| Consulting GmbH
+| Beispielpromenade 7
+| 20354 Hamburg
 :::
 
 ::: fineprint
@@ -206,7 +214,9 @@ Vertraulichkeitsvereinbarung.
 
 Nested fenced divs need the inner fences closed before the outer one;
 renderknecht does not swallow an extra `<!-- pagebreak -->` after the
-block, so omit it (the block breaks the page itself).
+block, so omit it (the generated companion breaks the page itself).
+Write the address lines as a line block (one `|` per line), so each line
+keeps its own row.
 
 ## Signature blocks
 
@@ -219,9 +229,12 @@ The reference tool marks a signature table with an HTML comment:
 | Robert Kautzky | Anna Muster |
 ```
 
-renderknecht uses a `signature` fenced div around the table. Drop the
-empty header and gap rows; each column is one party and each row is one
-line above the signature line:
+renderknecht uses a `signature` fenced div around the table. One column is
+one party and one row is one data line above the fields. The renderer
+generates the two fields of the reference layouts for every party: a
+narrow "Datum, Ort" field and a wider "Unterschrift" field, side by side
+and left-weighted. Leave the label rows and the empty gap rows out; the
+table carries only the data lines (name, role, company, prefill text):
 
 ```markdown
 ::: signature
@@ -232,9 +245,9 @@ line above the signature line:
 :::
 ```
 
-The first column's caption reads "Datum, Ort", the last one
-"Unterschrift"; a single column signs over one line with the
-"Unterschrift" caption.
+A one-column table is the single-party layout of an offer: one signer over
+a narrow date/place field and a wider signature field. A two-column table
+gives both parties the same pair of fields.
 
 ## Page breaks and landscape sections
 

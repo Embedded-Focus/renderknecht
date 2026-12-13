@@ -99,7 +99,9 @@ def test_kpi_grid_splits_items_into_value_and_label() -> None:
     """Each bullet item becomes one kpi div with the value and the label."""
     html = _run_filter("::: kpi-grid\n- 12 | Pads\n- 4 | Backends\n:::\n")
     assert html.count('<div class="kpi">') == 2
-    assert "12" in html and "Pads" in html
+    # The value and the label are separate paragraphs, so the stylesheet can
+    # style them as distinct children of the tile.
+    assert '<div class="kpi">\n<p>12</p>\n<p>Pads</p>\n</div>' in html
 
 
 def test_formula_marks_operator_result_and_open_terms() -> None:
@@ -117,6 +119,50 @@ def test_signature_reads_one_party_per_table_column() -> None:
     html = _run_filter(markdown)
     assert html.count('<div class="signature-party">') == 2
     assert html.index("Ada") < html.index("CTO")
+
+
+def test_signature_gives_every_party_date_and_signature_fields() -> None:
+    """Every party carries the narrow date field and the wider signature field.
+
+    The reference draws one rule per signer with a date/place field beside
+    it; the party data alone would leave the date field out.
+    """
+    markdown = "::: signature\n| Ada | Bob |\n|---|---|\n| CTO | CEO |\n:::\n"
+    html = _run_filter(markdown)
+    assert html.count('<div class="signature-fields">') == 2
+    assert html.count('<div class="signature-date">') == 2
+    assert html.count('<div class="signature-sign">') == 2
+
+
+def test_task_item_keeps_its_block_structure() -> None:
+    """A task item keeps nested lists and paragraphs; only the box char goes.
+
+    The filter rebuilt each item from flattened inline text, which dropped
+    nested lists and glued the next paragraph onto the label.
+    """
+    markdown = "- [ ] offene Aufgabe\n  - Unterpunkt A\n  - Unterpunkt B\n\nNachspann\n"
+    html = _run_filter(markdown)
+    assert '<div class="task-open">' in html
+    # The nested list survives inside the item div, and the paragraph after
+    # the list stays outside of it.
+    assert html.index("<ul>") < html.index("Unterpunkt A")
+    assert "Nachspann" in html
+    assert html.index("Nachspann") > html.index("Unterpunkt B")
+    assert "<input" not in html
+
+
+def test_cover_bottom_emits_a_pagebreak_companion() -> None:
+    """The anchored block gets a page-break sibling in the normal flow.
+
+    The break is not on the block itself: an absolutely positioned block
+    sits out of the page flow, so WeasyPrint ignores its break-after.
+    """
+    markdown = "::: cover-bottom\ntext\n:::\n\nnext\n"
+    html = _run_filter(markdown)
+    assert '<div class="cover-bottom">' in html
+    assert '<div class="pagebreak">' in html
+    assert html.index('<div class="pagebreak">') > html.index("cover-bottom")
+    assert html.index("<p>next</p>") > html.index('<div class="pagebreak">')
 
 
 def test_profile_blocks_split_into_intro_and_cards() -> None:
