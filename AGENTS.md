@@ -25,6 +25,9 @@ Used (minimum) versions can be found in pyproject.toml.
     `github-markdown*.css` stylesheets with `github-markdown-css-VENDORED.md`
 - `src/renderknecht/podman_wrapper.py`: podman wrapper; exposes the `renderknecht-wrapper` CLI entry point
 - `tests/`: unit tests
+- `examples/rendering-reference.md`: shared sample for LaTeX, WeasyPrint, and
+  HTML. Render it before and after changes to templates, fonts, or print CSS
+  and compare the results. Keep generated outputs out of Git.
 - `Dockerfile.renderknecht`: container image build; the default (last) target
   `runtime` is the LaTeX image, `runtime-weasyprint` is the slim image without
   TeX that defaults to the WeasyPrint backend

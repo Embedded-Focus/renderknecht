@@ -83,6 +83,13 @@ moving the HTML file breaks them unless the referenced assets keep the same
 relative layout. The generated page needs no network access: styles and
 diagrams are embedded in the file.
 
+Try the [rendering reference](examples/rendering-reference.md) from the
+repository root:
+
+```sh
+renderknecht-wrapper < examples/rendering-reference.md > reference.pdf
+```
+
 ## PDF backends
 
 Two backends make PDFs. Both read the same Markdown, run the same diagram
@@ -111,6 +118,15 @@ Choose the backend for one render with the flag:
 
 ```sh
 renderknecht-wrapper --pdf-backend weasyprint < input.md > output.pdf
+```
+
+Render the same [reference document](examples/rendering-reference.md) with
+both PDF backends and the HTML exporter to compare the layouts:
+
+```sh
+renderknecht-wrapper --pdf-backend latex < examples/rendering-reference.md > reference-latex.pdf
+renderknecht-wrapper --pdf-backend weasyprint < examples/rendering-reference.md > reference-weasyprint.pdf
+renderknecht-wrapper --format html < examples/rendering-reference.md > reference.html
 ```
 
 Or choose it for every render with the environment:
