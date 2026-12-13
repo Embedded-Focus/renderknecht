@@ -125,8 +125,9 @@ with `--format html`.
 
 ### Installing the WeasyPrint backend
 
-WeasyPrint is an optional dependency. The standard image carries it. On a
-host that runs the renderer without the container, install the extra:
+The standard image built by `make build` includes both PDF backends.
+Use `renderknecht-wrapper --pdf-backend weasyprint` to select WeasyPrint.
+For local renders outside the container, install the optional extra:
 
 ```sh
 uv tool install --with weasyprint renderknecht -e .
