@@ -39,6 +39,12 @@ from ..renderers import weasyprint as weasyprint_backend
 #: volume elsewhere, and so the tests can run the worker without the mount.
 UPLOADS_DIR = Path(os.environ.get("WEASYPRINT_UPLOADS_DIR", "/hedgedoc/public/uploads"))
 
+#: Environment variable through which the Flask parent hands this worker the
+#: per-job temporary directory. The parent owns the directory and deletes it,
+#: even after it killed a timed-out worker, because a killed process cannot
+#: run its own cleanup. The approved-metadata file of the render lands there.
+JOB_TEMP_DIR_ENV = "WEASYPRINT_JOB_TEMP_DIR"
+
 #: Default memory limit of the worker in MiB. The limit is a data-segment
 #: limit (`RLIMIT_DATA`), so it caps the memory the process makes writable; a
 #: render that asks for more dies with an out-of-memory error instead of
@@ -71,6 +77,19 @@ def apply_memory_limit() -> None:
         raise ValueError(f"{MEM_LIMIT_ENV} must be a positive number of MiB, got {limit_mib!r}")
     limit = limit_mib * 1024 * 1024
     resource.setrlimit(resource.RLIMIT_DATA, (limit, resource.RLIM_INFINITY))
+
+
+def job_temp_dir() -> Path | None:
+    """Return the per-job temporary directory of the Flask parent, or None.
+
+    :returns: The directory named by `WEASYPRINT_JOB_TEMP_DIR`, when the
+        parent created one and the path exists, else None.
+    """
+    if path := os.environ.get(JOB_TEMP_DIR_ENV):
+        directory = Path(path)
+        if directory.is_dir():
+            return directory
+    return None
 
 
 def allowed_roots() -> list[Path]:
@@ -109,6 +128,7 @@ def main() -> int:
             metadata_keys=weasyprint_backend.WEB_METADATA_KEYS,
             allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS,
             upload_root=UPLOADS_DIR if UPLOADS_DIR.is_dir() else None,
+            metadata_dir=job_temp_dir(),
         )
     except UnicodeDecodeError:
         print("The pad text is not valid UTF-8.", file=sys.stderr)

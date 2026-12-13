@@ -113,6 +113,27 @@ def test_worker_embeds_a_hedgedoc_upload(tmp_path: Path) -> None:
     assert process.stdout.count(b"/Subtype /Image") >= 1
 
 
+@pytest.mark.skipif(not _HAS_WEASYPRINT, reason="the optional weasyprint dependency is not installed")
+def test_worker_writes_its_metadata_file_into_the_job_directory(tmp_path: Path) -> None:
+    """The approved metadata lands in the directory the parent owns."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    os.environ[weasyprint_worker.JOB_TEMP_DIR_ENV] = str(job_dir)
+    process = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "renderknecht.web.weasyprint_worker"],
+        input=b"---\ntitle: Pad\n---\n# Pad\n",
+        capture_output=True,
+        cwd=tmp_path,
+        timeout=120,
+    )
+    assert process.returncode == 0, process.stderr.decode()
+    # The worker deletes its metadata file after the pandoc run, so the
+    # parent-owned directory is empty again on success. On a SIGKILL timeout
+    # the parent removes the directory with any leftover file.
+    assert list(job_dir.iterdir()) == []
+
+
 def test_worker_rejects_bogus_memory_limit() -> None:
     os.environ["WEASYPRINT_MEM_LIMIT"] = "0"
     with pytest.raises(ValueError):
@@ -141,6 +162,15 @@ def test_worker_allowed_roots_follow_the_upload_mount(tmp_path: Path) -> None:
     uploads.mkdir()
     with patch.object(weasyprint_worker, "UPLOADS_DIR", uploads):
         assert weasyprint_worker.allowed_roots() == [uploads]
+
+
+def test_worker_job_temp_dir_follows_the_parent(tmp_path: Path) -> None:
+    """The worker writes its metadata file where the parent told it to."""
+    assert weasyprint_worker.job_temp_dir() is None
+    os.environ[weasyprint_worker.JOB_TEMP_DIR_ENV] = str(tmp_path)
+    assert weasyprint_worker.job_temp_dir() == tmp_path
+    os.environ[weasyprint_worker.JOB_TEMP_DIR_ENV] = str(tmp_path / "gone")
+    assert weasyprint_worker.job_temp_dir() is None
 
 
 def test_worker_maps_upload_urls_into_the_mount(tmp_path: Path) -> None:
@@ -289,6 +319,65 @@ def test_render_weasyprint_job_returns_none_on_timeout() -> None:
     assert popen.call_args.kwargs["start_new_session"] is True
     killpg.assert_called_once_with(999999, signal.SIGKILL)
     assert process.communicate.call_count == 2
+
+
+def test_render_weasyprint_job_hands_the_worker_a_job_directory() -> None:
+    """The parent owns a per-job directory and names it in the environment."""
+    job_dirs: list[Path] = []
+
+    def record_env(command: list[str], **kwargs: object) -> MagicMock:
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        job_dir = Path(env[weasyprint_worker.JOB_TEMP_DIR_ENV])
+        assert job_dir.is_dir(), "the directory exists while the worker runs"
+        job_dirs.append(job_dir)
+        return MagicMock(pid=999999, returncode=0, communicate=lambda *a, **k: (b"%PDF", b""))
+
+    with patch("renderknecht.web.subprocess.Popen", side_effect=record_env) as popen:
+        assert _render_weasyprint_job("# Pad\n") == b"%PDF"
+    popen.assert_called_once()
+    assert job_dirs and not job_dirs[0].exists(), "the parent deletes the directory afterwards"
+
+
+def test_render_weasyprint_job_cleans_the_job_directory_after_a_timeout() -> None:
+    """A killed worker cannot clean up; the parent removes the directory.
+
+    The worker writes its approved-metadata file into the per-job directory.
+    The parent stops a timed-out worker with SIGKILL, so the worker's own
+    `finally` cleanup never runs. The directory of the parent goes away
+    with the file inside it.
+    """
+    calls: list[int] = []
+    job_dirs: list[Path] = []
+
+    def timeout_on_first_call(*args: object, **kwargs: object) -> object:
+        if not calls:
+            calls.append(1)
+            # The worker had time to write its metadata file before the kill.
+            if job_dirs:
+                (job_dirs[0] / "renderknecht-metadata-leaked.yaml").write_text("title: T\n")
+            raise subprocess.TimeoutExpired(cmd="worker", timeout=0.01)
+        return b"", b""
+
+    process = MagicMock(pid=999999)
+    process.communicate.side_effect = timeout_on_first_call
+
+    def record_env(command: list[str], **kwargs: object) -> MagicMock:
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        job_dirs.append(Path(env[weasyprint_worker.JOB_TEMP_DIR_ENV]))
+        job_dirs[-1].mkdir(parents=True, exist_ok=True)
+        return process
+
+    with (
+        patch("renderknecht.web.weasyprint_timeout", return_value=0.01),
+        patch("renderknecht.web.subprocess.Popen", side_effect=record_env) as popen,
+        patch("renderknecht.web.os.killpg"),
+    ):
+        assert _render_weasyprint_job("# Pad\n") is None
+    popen.assert_called_once()
+    assert job_dirs, "the worker received a per-job directory"
+    assert not job_dirs[0].exists(), "the parent deletes the directory after the kill"
 
 
 def test_weasyprint_timeout_defaults_and_override() -> None:

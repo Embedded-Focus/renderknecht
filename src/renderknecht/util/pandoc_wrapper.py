@@ -147,6 +147,10 @@ def _common_html_arguments(
     :param metadata: Document metadata with the `pandoc-options` entries.
     :param raw_html: Whether the document's own HTML fragments pass through.
         The web render sets this to False, because a pad is untrusted input.
+        That also drops `raw_html`, `raw_attribute`, `raw_tex`, `native_divs`
+        and `native_spans`: a document must not mark its own text as raw
+        HTML or raw TeX, and pandoc's native elements would carry the
+        attributes of HTML tags from the document into the output.
     :param document_metadata: Whether pandoc parses YAML metadata blocks in
         the document. The web render turns this off, because pandoc accepts
         YAML blocks anywhere in the text and an untrusted document could
@@ -164,7 +168,7 @@ def _common_html_arguments(
         # flavored Markdown alone would reinterpret documents that already
         # render correctly through the PDF path.
         "markdown+citations+grid_tables+implicit_figures+table_captions+tex_math_dollars+task_lists"
-        + ("" if raw_html else "-raw_html")
+        + ("" if raw_html else "-raw_html-raw_attribute-raw_tex-native_divs-native_spans")
         + ("" if document_metadata else "-yaml_metadata_block"),
         "-t",
         "html5",

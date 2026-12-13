@@ -182,12 +182,19 @@ input:
   render does not parse YAML metadata blocks out of the pad, so metadata
   cannot hide in the document body either. A pad cannot name a file through
   `bibliography` or `csl`, or carry LaTeX through `header-includes`.
+- The render passes the pad to pandoc without its own markup: raw HTML,
+  raw attribute blocks, raw TeX and pandoc's native `div` and `span`
+  elements from HTML tags all print as literal text, with real pandoc
+  output as the proof.
 - No diagram tool runs on this route. The route cannot restrict what the
   diagram programs read or fetch: GraphViz reads files that the diagram
   names, Mermaid's Chromium fetches URLs that a node label embeds, and the
   PlantUML server follows `!include` directives. Every diagram block
   becomes a visible note in the PDF, and the worker logs the skip. Render
   documents with diagrams from the command line.
+- The render writes its one temporary file, the approved-metadata file,
+  into a per-job directory that the web service owns and deletes, even
+  when it kills a timed-out render.
 
 ## HTML export
 

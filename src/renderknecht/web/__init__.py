@@ -2,6 +2,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 
 import flask
 import httpx
@@ -9,6 +10,7 @@ from flask import Flask
 
 from ..renderers import hugo, pandoc
 from ..util import yaml
+from . import weasyprint_worker
 
 #: Wall-clock deadline of one WeasyPrint render, in seconds. The deadline
 #: covers the preparation and the conversion, because the worker process
@@ -60,28 +62,35 @@ def _render_weasyprint_job(markdown: str) -> bytes | None:
     The worker gets its own process group and memory limit, so a broken or
     hostile pad cannot hurt the web service. The wall-clock deadline comes
     from :func:`weasyprint_timeout`; when it fires, the whole process group
-    dies, which stops pandoc and mmdc too.
+    dies, which stops pandoc and any other subprocess the render left
+    behind. This function owns the per-job temporary directory and hands it
+    to the worker through the environment, so the approved-metadata file of
+    the render is deleted even when the kill stops the worker before its
+    own cleanup can run.
 
     :param markdown: The pad text.
     :returns: The PDF bytes, or None when the render failed or ran past the
         deadline. The diagnostics are in the server log.
     """
     timeout = weasyprint_timeout()
-    try:
-        process = subprocess.Popen(  # noqa: S603
-            [sys.executable, "-m", WEASYPRINT_WORKER],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-        stdout, stderr = process.communicate(input=markdown.encode("utf-8"), timeout=timeout)
-    except subprocess.TimeoutExpired:
-        # The worker started its own process group, so one signal reaches
-        # every renderer subprocess it left behind.
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
-        return None
+    with tempfile.TemporaryDirectory(prefix="renderknecht-weasyprint-") as job_dir:
+        env = {**os.environ, weasyprint_worker.JOB_TEMP_DIR_ENV: job_dir}
+        try:
+            process = subprocess.Popen(  # noqa: S603
+                [sys.executable, "-m", WEASYPRINT_WORKER],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+                env=env,
+            )
+            stdout, stderr = process.communicate(input=markdown.encode("utf-8"), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # The worker started its own process group, so one signal
+            # reaches every renderer subprocess it left behind.
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            return None
     if process.returncode != 0:
         detail = stderr.decode(errors="replace").strip() or f"exit code {process.returncode}"
         flask.current_app.logger.error("WeasyPrint render failed for a pad: %s", detail)

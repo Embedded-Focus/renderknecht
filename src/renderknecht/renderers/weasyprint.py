@@ -231,11 +231,17 @@ def make_url_fetcher(allowed_roots: Sequence[Path] | None) -> UrlFetcher:
     WeasyPrint print a warning and leave the image out; the render itself
     continues.
 
+    For an allowed local file the fetcher opens the file it checked, through
+    one decode and one resolution. Handing the URL back to urllib's file
+    handler would let it interpret the same URL a second time, and a path
+    with a literal ``%`` or a percent-encoded name could then open a file
+    other than the one the check validated.
+
     :param allowed_roots: Directories a local file must sit under, or None
         to allow every local file (the CLI render behavior).
     :returns: The fetcher to pass to ``weasyprint.HTML``.
     """
-    from weasyprint.urls import URLFetcher  # noqa: PLC0415
+    from weasyprint.urls import URLFetcher, URLFetcherResponse  # noqa: PLC0415
 
     roots = [Path(root).resolve() for root in allowed_roots] if allowed_roots is not None else None
     resources_root = Path(str(pandoc._RESOURCES)).resolve()
@@ -244,7 +250,8 @@ def make_url_fetcher(allowed_roots: Sequence[Path] | None) -> UrlFetcher:
         """The WeasyPrint fetcher with the local-file policy applied."""
 
         def fetch(self, url: str, headers: dict | None = None) -> object:  # type: ignore[override]
-            scheme = urlparse(url).scheme.lower()
+            match = re.match(r"[a-zA-Z][a-zA-Z\d+\-.]*:", url)
+            scheme = match.group(0)[:-1].lower() if match else ""
             if scheme != "data":
                 if scheme != "file":
                     raise ValueError(f"Blocked non-local asset in a WeasyPrint render: {url}")
@@ -252,7 +259,11 @@ def make_url_fetcher(allowed_roots: Sequence[Path] | None) -> UrlFetcher:
                 # before it calls the fetcher, so a local asset arrives as a
                 # file URL. A plain path can still arrive when the document
                 # names one absolutely.
-                path = Path(unquote(url2pathname(urlparse(url).path)))
+                # One decode for one URL: url2pathname percent-decodes once,
+                # so the path here is the file that gets opened below. A
+                # second decode would turn a literal `%` in a filename into
+                # an escape and validate a different file than this fetch.
+                path = Path(url2pathname(urlparse(url).path))
                 resolved = path.resolve()
                 resources_ok = resources_root in resolved.parents
                 roots_ok = roots is None or any(
@@ -260,6 +271,12 @@ def make_url_fetcher(allowed_roots: Sequence[Path] | None) -> UrlFetcher:
                 )
                 if not resources_ok and not roots_ok:
                     raise ValueError(f"Blocked asset outside the allowed directories: {url}")
+                # Open the checked path, not the URL: a policy check on one
+                # representation of a path is worthless when the consumer
+                # opens another one.
+                with resolved.open("rb") as file_obj:
+                    body = file_obj.read()
+                return URLFetcherResponse(url, body, {"Content-Type": "application/octet-stream"}, 200)
             return super().fetch(url, headers)
 
     return LocalURLFetcher(roots)
@@ -297,14 +314,24 @@ WEB_METADATA_KEYS = frozenset(
 )
 
 
-def _approved_metadata_file(metadata: dict) -> Path:
+def _approved_metadata_file(metadata: dict, directory: Path | None = None) -> Path:
     """Write the approved web metadata to a YAML file for `--metadata-file`.
 
     :param metadata: The filtered metadata of the web render.
-    :returns: Path of the file. The caller deletes it after the pandoc run.
+    :param directory: Directory for the file, or None for the system
+        temporary directory. The web worker passes the per-job directory of
+        the Flask parent, which deletes it even when the worker is killed.
+    :returns: Path of the file. Without `directory`, the caller deletes it
+        after the pandoc run; with `directory`, the caller of the render
+        owns the directory and cleans it up.
     """
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".yaml", prefix="renderknecht-metadata-", encoding="utf-8", delete=False
+        "w",
+        suffix=".yaml",
+        prefix="renderknecht-metadata-",
+        encoding="utf-8",
+        delete=False,
+        dir=directory,
     ) as metadata_file:
         yaml.dump(metadata, metadata_file, default_flow_style=False, indent=2, sort_keys=False)
         return Path(metadata_file.name)
@@ -319,6 +346,7 @@ def render_markdown_weasyprint(
     metadata_keys: frozenset[str] | None = None,
     allowed_tools: frozenset[str] | None = None,
     upload_root: Path | None = None,
+    metadata_dir: Path | None = None,
 ) -> bytes:
     """Render a Markdown document to a PDF with the WeasyPrint backend.
 
@@ -356,6 +384,11 @@ def render_markdown_weasyprint(
     :param upload_root: Directory to rewrite HedgeDoc upload URLs into, or
         None to leave the URLs alone (the CLI behavior). The web render
         passes the mounted upload root; see :func:`embed_upload_images`.
+    :param metadata_dir: Directory for the approved-metadata file, or None
+        for the system temporary directory. The web render passes the
+        per-job directory of the web route, which the Flask parent deletes
+        even after it killed a timed-out worker; the worker cannot run its
+        own cleanup under SIGKILL.
     :returns: The PDF as bytes.
     :raises MissingBackendError: if the optional WeasyPrint dependency is
         not installed.
@@ -381,7 +414,7 @@ def render_markdown_weasyprint(
         match = pandoc.FRONT_MATTER.match(markdown)
         assert match is not None  # prepare_markdown_html guarantees a block
         markdown = markdown[match.end() :]
-        metadata_file = _approved_metadata_file(metadata)
+        metadata_file = _approved_metadata_file(metadata, metadata_dir)
     markdown = embed_diagrams_weasyprint(markdown, allowed_tools=allowed_tools)
     markdown = pandoc.append_references(markdown, metadata)
 

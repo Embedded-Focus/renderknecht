@@ -13,7 +13,10 @@ from renderknecht.cli import main as cli_main
 from renderknecht.renderers import pandoc
 from renderknecht.renderers import weasyprint as weasyprint_backend
 from renderknecht.renderers.html import prepare_markdown_html
-from renderknecht.util.pandoc_wrapper import determine_pandoc_print_arguments
+from renderknecht.util.pandoc_wrapper import (
+    determine_pandoc_html_arguments,
+    determine_pandoc_print_arguments,
+)
 from tests.pdf_helpers import css_color, pdf_fill_colors, tiny_png
 
 
@@ -272,6 +275,59 @@ def test_url_fetcher_allows_data_url(tmp_path: Path) -> None:
     payload = base64.b64encode(b"png").decode()
     response = fetcher.fetch(f"data:image/png;base64,{payload}")  # type: ignore[attr-defined]
     assert response.read() == b"png"
+
+
+# The fetcher must check the same path it opens. url2pathname percent-decodes
+# once; a second decode would turn a literal `%` in a filename into an escape
+# and validate a different file than the fetch opens.
+
+
+def test_url_fetcher_opens_the_file_it_checked_for_literal_percent_names(tmp_path: Path) -> None:
+    """A filename with a literal `%` fetches that exact file."""
+    (tmp_path / "100%.png").write_bytes(b"literal-percent")
+    (tmp_path / "a%2Fb.png").write_bytes(b"encoded-slash-name")
+    fetcher = _fetcher(tmp_path)
+    assert fetcher.fetch((tmp_path / "100%.png").as_uri()).read() == b"literal-percent"  # type: ignore[attr-defined]
+    assert fetcher.fetch((tmp_path / "a%2Fb.png").as_uri()).read() == b"encoded-slash-name"  # type: ignore[attr-defined]
+
+
+def test_url_fetcher_opens_the_file_it_checked_for_encoded_names(tmp_path: Path) -> None:
+    """A percent-encoded URL decodes to one file, fetched with its bytes."""
+    (tmp_path / "a b.png").write_bytes(b"spaced")
+    fetcher = _fetcher(tmp_path)
+    assert fetcher.fetch((tmp_path / "a b.png").as_uri()).read() == b"spaced"  # type: ignore[attr-defined]
+
+
+def test_url_fetcher_distinguishes_same_directory_names(tmp_path: Path) -> None:
+    """Names that collapse under a second decode are distinct files."""
+    (tmp_path / "50%.png").write_bytes(b"real")
+    (tmp_path / "50%25.png").write_bytes(b"other")
+    fetcher = _fetcher(tmp_path)
+    assert fetcher.fetch((tmp_path / "50%.png").as_uri()).read() == b"real"  # type: ignore[attr-defined]
+    assert fetcher.fetch((tmp_path / "50%25.png").as_uri()).read() == b"other"  # type: ignore[attr-defined]
+
+
+def test_url_fetcher_follows_a_symlink_that_stays_inside(tmp_path: Path) -> None:
+    """A symlink inside the root resolves to its target and opens it."""
+    (tmp_path / "real.png").write_bytes(b"through-link")
+    (tmp_path / "link.png").symlink_to(tmp_path / "real.png")
+    fetcher = _fetcher(tmp_path)
+    assert fetcher.fetch((tmp_path / "link.png").as_uri()).read() == b"through-link"  # type: ignore[attr-defined]
+
+
+def test_url_fetcher_opens_the_exact_name_behind_percent_escapes(tmp_path: Path) -> None:
+    """An escape-looking name is one filename, never a path of its own.
+
+    A file literally named ``..%2Fsecret.png`` sits inside the root as one
+    component. The fetcher must open that file and not decode the `%2F`
+    again, which would walk out of the root to a file with the same stem.
+    """
+    outside = tmp_path.parent / "secret.png"
+    outside.write_bytes(b"outside")
+    literal = tmp_path / "..%2Fsecret.png"
+    literal.write_bytes(b"inside-literal")
+    fetcher = _fetcher(tmp_path)
+    assert fetcher.fetch(literal.as_uri()).read() == b"inside-literal"  # type: ignore[attr-defined]
 
 
 # Full render
@@ -533,3 +589,52 @@ def test_pandoc_print_emits_the_pygment_token_classes() -> None:
     assert '<span class="cf">' in html_document
     assert '<span class="st">' in html_document
     assert "code span.kw" in html_document, "the template must carry pandoc's highlighting CSS"
+
+
+def test_pandoc_print_arguments_for_the_web_route_keep_raw_content_inert() -> None:
+    """Raw HTML stays inert on the web path, with real pandoc output.
+
+    Dropping `-raw_html` alone is not enough: pandoc's Markdown reader also
+    enables `raw_attribute` and `raw_tex`, which let a document mark its own
+    text as raw HTML or raw TeX. The web dialect disables all three, so the
+    marked text prints as literal text instead of becoming markup.
+    """
+    markdown = (
+        '<div onclick="steal()">inline</div>\n\n'
+        "```{=html}\n<img src=x onerror=steal()>\n```\n\n"
+        "`<script>alert(1)</script>`{=html}\n\n"
+        '<span style="background:url(file:///etc/hostname)">sp</span>\n\n'
+        "\\textbackslash{} raw tex\n"
+    )
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown, metadata = prepare_markdown_html(markdown)
+    command = determine_pandoc_print_arguments(metadata, raw_html=False)
+    dialect = command[command.index("-f") + 1]
+    for extension in ("-raw_html", "-raw_attribute", "-raw_tex", "-native_divs", "-native_spans"):
+        assert extension in dialect
+    process = subprocess.run(command, input=markdown.encode(), capture_output=True)  # noqa: S603
+    assert process.returncode == 0, process.stderr.decode()
+    html_document = process.stdout.decode()
+    body = html_document.split("<body", 1)[1]
+    # Nothing of the pad becomes live markup: every tag arrives escaped in
+    # text, with no element or attribute of its own.
+    assert "<div" not in body
+    assert "<span" not in body
+    assert "<script>alert(1)</script>" not in body
+    assert "<img" not in body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+    assert "&lt;img src=x onerror=steal()&gt;" in body
+    assert "&lt;div onclick=" in body
+    assert "&lt;span" in body
+    assert "textbackslash" in body, "raw TeX prints as text, not as a command"
+
+
+def test_pandoc_html_arguments_keep_the_default_raw_behavior() -> None:
+    """The HTML export keeps raw attribute blocks working, as before."""
+    markdown = "```{=html}\n<b>bold</b>\n```\n"
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown, metadata = prepare_markdown_html(markdown)
+    command = determine_pandoc_html_arguments(metadata)
+    process = subprocess.run(command, input=markdown.encode(), capture_output=True)  # noqa: S603
+    assert process.returncode == 0, process.stderr.decode()
+    assert "<b>bold</b>" in process.stdout.decode()
