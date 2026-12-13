@@ -33,17 +33,12 @@ import sys
 from pathlib import Path
 
 from ..renderers import weasyprint as weasyprint_backend
+from .constants import JOB_TEMP_DIR_ENV
 
 #: Mounted HedgeDoc upload root, the same path the PDF path rewrites to.
 #: The environment override exists so a deployment can mount the uploads
 #: volume elsewhere, and so the tests can run the worker without the mount.
 UPLOADS_DIR = Path(os.environ.get("WEASYPRINT_UPLOADS_DIR", "/hedgedoc/public/uploads"))
-
-#: Environment variable through which the Flask parent hands this worker the
-#: per-job temporary directory. The parent owns the directory and deletes it,
-#: even after it killed a timed-out worker, because a killed process cannot
-#: run its own cleanup. The approved-metadata file of the render lands there.
-JOB_TEMP_DIR_ENV = "WEASYPRINT_JOB_TEMP_DIR"
 
 #: Default memory limit of the worker in MiB. The limit is a data-segment
 #: limit (`RLIMIT_DATA`), so it caps the memory the process makes writable; a

@@ -10,7 +10,7 @@ from flask import Flask
 
 from ..renderers import hugo, pandoc
 from ..util import yaml
-from . import weasyprint_worker
+from .constants import JOB_TEMP_DIR_ENV
 
 #: Wall-clock deadline of one WeasyPrint render, in seconds. The deadline
 #: covers the preparation and the conversion, because the worker process
@@ -74,7 +74,7 @@ def _render_weasyprint_job(markdown: str) -> bytes | None:
     """
     timeout = weasyprint_timeout()
     with tempfile.TemporaryDirectory(prefix="renderknecht-weasyprint-") as job_dir:
-        env = {**os.environ, weasyprint_worker.JOB_TEMP_DIR_ENV: job_dir}
+        env = {**os.environ, JOB_TEMP_DIR_ENV: job_dir}
         try:
             process = subprocess.Popen(  # noqa: S603
                 [sys.executable, "-m", WEASYPRINT_WORKER],

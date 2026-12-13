@@ -398,3 +398,56 @@ def test_weasyprint_worker_module_name_is_importable() -> None:
     import importlib
 
     assert importlib.import_module("renderknecht.web.weasyprint_worker") is weasyprint_worker
+
+
+def test_web_package_import_does_not_preload_the_worker() -> None:
+    """The Flask app must not import the worker module.
+
+    The route runs the worker with `python -m`. When the package `__init__`
+    imports the worker first, Python finds it in `sys.modules` when it
+    executes the module and warns on every worker launch. The app gets the
+    shared names from `renderknecht.web.constants`, which imports nothing.
+    """
+    probe = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            "import sys, renderknecht.web;"
+            "assert 'renderknecht.web.weasyprint_worker' not in sys.modules;"
+            "print('clean')",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=_WORKTREE_ROOT,
+        timeout=60,
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert "clean" in probe.stdout
+    assert "RuntimeWarning" not in probe.stderr
+
+
+def test_constants_module_stays_free_of_the_worker_and_the_renderers() -> None:
+    """The shared constants pull in neither the worker nor the renderers.
+
+    Importing any `renderknecht.web` submodule runs the package `__init__`
+    with Flask, which `python -m` would do anyway. What must not happen is
+    the preload of the worker module or the renderer chain through the
+    constants module.
+    """
+    probe = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            "import sys, renderknecht.web.constants;"
+            "heavy = [m for m in ('renderknecht.web.weasyprint_worker',"
+            "'renderknecht.renderers.weasyprint') if m in sys.modules];"
+            "assert not heavy, heavy;"
+            "print('clean')",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=_WORKTREE_ROOT,
+        timeout=60,
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert "clean" in probe.stdout
