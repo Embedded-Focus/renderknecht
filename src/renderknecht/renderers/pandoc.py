@@ -10,6 +10,11 @@ import shlex
 import string
 import subprocess
 import tempfile
+
+try:  # pragma: no cover - resource is a Unix module; the CI runs on Linux
+    import resource
+except ImportError:  # pragma: no cover
+    resource = None  # type: ignore[assignment]
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from io import FileIO
@@ -683,6 +688,57 @@ def render_plantuml(markup: str) -> str:
 #: It tells Chromium to run without its sandbox.
 MERMAID_PUPPETEER_CONFIG = "/etc/renderknecht/puppeteer.json"
 
+#: Environment variable that bounds the memory of the mmdc process tree, in
+#: MiB. The limit is a data-segment limit (`RLIMIT_DATA`), which counts the
+#: memory a process actually makes writable. An address-space limit
+#: (`RLIMIT_AS`) would not work here: Node reserves a huge part of its
+#: virtual address space for the V8 sandbox at startup, so it aborts before
+#: it renders, no matter how little memory it really uses. `RLIMIT_DATA`
+#: still binds allocations: a process that maps more writable memory than
+#: the limit allows dies with an out-of-memory error. The Chromium renderer
+#: of mmdc inherits the limit with the process.
+MERMAID_MEM_LIMIT_ENV = "MERMAID_MEM_LIMIT_MIB"
+
+
+def _diagram_memory_limit() -> int | None:
+    """Return the memory limit for the mmdc process tree, in bytes.
+
+    :returns: The limit from `MERMAID_MEM_LIMIT_MIB` in bytes, or None when
+        the variable is unset (no extra limit).
+    :raises ValueError: if the variable is set to something that is not a
+        positive integer.
+    """
+    value = os.environ.get(MERMAID_MEM_LIMIT_ENV)
+    if value is None:
+        return None
+    limit_mib = int(value)
+    if limit_mib <= 0:
+        raise ValueError(f"{MERMAID_MEM_LIMIT_ENV} must be a positive number of MiB, got {value!r}")
+    return limit_mib * 1024 * 1024
+
+
+def _spawn_mmdc(command: list[str]) -> subprocess.CompletedProcess[bytes]:
+    """Run the mmdc command, with the memory limit when one is configured.
+
+    :param command: The mmdc command line.
+    :returns: The completed process.
+    :raises ValueError: if `MERMAID_MEM_LIMIT_MIB` holds a negative or zero
+        value.
+    :raises OSError: if the pre-exec step cannot apply the memory limit.
+    """
+    limit = _diagram_memory_limit()
+
+    def apply_limit() -> None:
+        assert resource is not None and limit is not None  # checked before the spawn
+        # The hard limit stays unlimited, so a caller that runs under a lower
+        # soft limit can raise it again here: the web worker bounds its own
+        # render and lifts the bound only for this subprocess tree.
+        resource.setrlimit(resource.RLIMIT_DATA, (limit, resource.RLIM_INFINITY))
+
+    if limit is None or resource is None:
+        return subprocess.run(command, capture_output=True)  # noqa: S603
+    return subprocess.run(command, capture_output=True, preexec_fn=apply_limit)  # noqa: S603
+
 
 def _run_mmdc(
     markup: str,
@@ -726,7 +782,7 @@ def _run_mmdc(
             command += ["-s", str(scale)]
         command += shlex.split(os.environ.get("MERMAID_ARGS", ""))
 
-        process = subprocess.run(command, capture_output=True)  # noqa: S603
+        process = _spawn_mmdc(command)
         if process.returncode != 0:
             logging.error(
                 "mmdc failed to render Mermaid: %s", process.stderr.decode(errors="replace").strip()

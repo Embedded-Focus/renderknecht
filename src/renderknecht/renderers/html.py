@@ -150,37 +150,51 @@ def resolve_content_width(metadata: dict) -> str:
     )
 
 
-def _prepare_metadata(document_yaml: str, drop_metadata_keys: frozenset[str] = frozenset()) -> dict:
+def _prepare_metadata(
+    document_yaml: str,
+    drop_metadata_keys: frozenset[str] = frozenset(),
+    allowed_metadata_keys: frozenset[str] | None = None,
+) -> dict:
     """Build the pandoc metadata for the HTML export from the document's front matter.
 
     Merges the preamble under the document, so the document's keys win, then
-    drops the LaTeX-only keys and the keys named in `drop_metadata_keys` from
-    the merged result. Expands authors and replaces the `date: today`
-    sentinel. The bundled preamble sets `link-citations: true`; a document
-    that sets `link-citations: false` keeps its choice.
+    filters the merged result: `allowed_metadata_keys` keeps only the named
+    keys (the web policy), otherwise the LaTeX-only keys and the keys named
+    in `drop_metadata_keys` are dropped. Expands authors and replaces the
+    `date: today` sentinel. The bundled preamble sets `link-citations:
+    true`; a document that sets `link-citations: false` keeps its choice.
 
     :param document_yaml: The raw YAML between the front-matter fences.
-    :param drop_metadata_keys: Extra front-matter keys to drop. The web
-        render drops the keys that make pandoc or citeproc read a file, so
-        an untrusted pad cannot point at a file on the container.
+    :param drop_metadata_keys: Extra front-matter keys to drop when no
+        allowlist is given.
+    :param allowed_metadata_keys: The only keys that survive, or None for the
+        drop-list behavior. An allowlist is the stricter policy: keys outside
+        it never reach pandoc, so an untrusted document cannot carry a
+        metadata key the caller did not review.
     :returns: The metadata dict that goes back into the document front matter.
     """
     document: dict = yaml.load(f"---\n{document_yaml}", Loader=SafeLoader) or {}
     metadata = {**pandoc.load_preamble(), **document}
-    metadata = {
-        key: value
-        for key, value in metadata.items()
-        if key not in LATEX_ONLY_METADATA_KEYS
-        and key not in drop_metadata_keys
-        and not key.startswith("titlepage")
-    }
+    if allowed_metadata_keys is not None:
+        metadata = {key: value for key, value in metadata.items() if key in allowed_metadata_keys}
+    else:
+        metadata = {
+            key: value
+            for key, value in metadata.items()
+            if key not in LATEX_ONLY_METADATA_KEYS
+            and key not in drop_metadata_keys
+            and not key.startswith("titlepage")
+        }
     metadata = pandoc.augment_authors(metadata, pandoc.load_authors()) or {}
     pandoc.resolve_today(metadata)
     return metadata
 
 
 def prepare_markdown_html(
-    markdown: str, *, drop_metadata_keys: frozenset[str] = frozenset()
+    markdown: str,
+    *,
+    drop_metadata_keys: frozenset[str] = frozenset(),
+    allowed_metadata_keys: frozenset[str] | None = None,
 ) -> tuple[str, dict]:
     """Parse the document front matter and rewrite it for the HTML export.
 
@@ -189,15 +203,16 @@ def prepare_markdown_html(
 
     :param markdown: Markdown document with optional YAML front matter.
     :param drop_metadata_keys: Extra front-matter keys to drop, for the
-        untrusted-input renders. See
-        :func:`_prepare_metadata`.
+        untrusted-input renders. See :func:`_prepare_metadata`.
+    :param allowed_metadata_keys: The only front-matter keys to keep, or None
+        for the drop-list behavior. See :func:`_prepare_metadata`.
     :returns: Tuple of the enriched markdown (front matter replaced with the
         cleaned metadata) and the metadata dict.
     """
     markdown = pandoc.with_front_matter(markdown)
     match = pandoc.FRONT_MATTER.match(markdown)
     assert match is not None  # with_front_matter guarantees a block
-    metadata = _prepare_metadata(match.group(1), drop_metadata_keys)
+    metadata = _prepare_metadata(match.group(1), drop_metadata_keys, allowed_metadata_keys)
     enriched = f"---\n{yaml.dump(metadata, default_flow_style=False, indent=2)}---"
     return markdown[: match.start()] + enriched + markdown[match.end() :], metadata
 

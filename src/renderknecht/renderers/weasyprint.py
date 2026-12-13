@@ -16,10 +16,19 @@ path that the URL fetcher in :func:`make_url_fetcher` resolves. WeasyPrint
 renders SVG with its own engine and drops the text inside
 ``<foreignObject>`` elements, so the Mermaid diagrams leave ``mmdc`` as PNG
 at print resolution, while GraphViz and PlantUML keep their SVG.
+
+Web policy: :func:`render_markdown_weasyprint` carries the settings for
+renders of untrusted input (the HedgeDoc web route). It maps HedgeDoc upload
+URLs into the mounted upload root, passes only the metadata of
+:data:`WEB_METADATA_KEYS` to pandoc, renders only the diagram tools of
+:data:`WEB_DIAGRAM_TOOLS`, and turns off the document's own HTML fragments.
+The URL fetcher bounds the local files the print step may read; the diagram
+allowlist bounds what the preparation step may run.
 """
 
 import base64
 import importlib
+import logging
 import os
 import re
 import subprocess
@@ -107,8 +116,78 @@ PRINT_DIAGRAM_RENDERERS: dict[str, Callable[[str], str]] = {
     "plantuml": lambda markup: _data_url("image/svg+xml", pandoc.render_plantuml(markup).encode()),
 }
 
+#: Diagram tools that the untrusted web render accepts, until diagram
+#: subprocesses run under their own resource policy. GraphViz renders locally
+#: through the ``dot`` library call: it fetches nothing from the network.
+#: Mermaid and PlantUML stay out. Mermaid runs Chromium, which fetches any
+#: URL that a node label embeds as an image. PlantUML hands the pad content
+#: to the PlantUML server, which follows ``!include`` directives and fetches
+#: URLs from the compose network. Both would turn a pad into a request that
+#: the URL fetcher of the print step never sees.
+WEB_DIAGRAM_TOOLS = frozenset({"graphviz"})
 
-def embed_diagrams_weasyprint(markdown: str) -> str:
+#: GraphViz attributes that make ``dot`` read a file from disk. A web diagram
+#: that names one is treated like an unsupported tool: the policy of the
+#: print step (the URL fetcher) cannot reach into the preparation step, so
+#: the file read must not happen there. The list covers the file-loading
+#: surface of the graphviz documentation; a new attribute of that kind needs
+#: an entry here.
+WEB_GRAPHVIZ_FILE_ATTRIBUTES = ("shapefile", "image", "imagepath", "fontpath")
+
+
+def _web_unsupported_note(tool: str) -> str:
+    """Return the visible note that replaces an unsupported diagram block.
+
+    :param tool: Fence language of the skipped block, e.g. ``mermaid``.
+    :returns: A Markdown blockquote that tells the reader why the diagram is
+        missing and where the document renders in full.
+    """
+    return (
+        f"> **Unsupported diagram: `{tool}`.** The web PDF route renders "
+        "GraphViz diagrams only. Render this document from the command line "
+        "to get its other diagrams."
+    )
+
+
+def embed_upload_images(markdown: str, uploads_root: Path) -> str:
+    """Rewrite HedgeDoc upload URLs to paths under the mounted upload root.
+
+    HedgeDoc serves an uploaded file as ``https://<host>/uploads/<name>`` or
+    ``/uploads/<name>``. The print step loads local files only, so both URL
+    forms are rewritten to a path under `uploads_root`, the directory the
+    uploads volume is mounted at. A rewritten name may not leave the root:
+    the path is resolved (symlinks included), and a reference that resolves
+    outside the root stays untouched, so the URL fetcher blocks it later and
+    the render continues without the image.
+
+    :param markdown: Markdown to process.
+    :param uploads_root: Directory the uploads volume is mounted at. The
+        caller only passes a root that exists; when the volume is not
+        mounted, the caller passes None and the URLs stay untouched.
+    :returns: Markdown with the upload URLs replaced by local paths.
+    """
+    root = uploads_root.resolve()
+
+    def upload_path(name: str) -> Path | None:
+        path = (uploads_root / unquote(name)).resolve()
+        # A reference that escapes the root (via .. or a symlink) stays a URL
+        # and is rejected by the fetcher with the rest of the blocked assets.
+        return path if path.is_relative_to(root) else None
+
+    def replace(match: re.Match) -> str:
+        path = upload_path(match.group(2))
+        return str(path) if path else match.group(0)
+
+    # HedgeDoc emits absolute URLs with the pad's host, and pads can carry
+    # the host-relative form. The URL starts after the opening parenthesis
+    # of the Markdown image syntax, a quote of an HTML attribute, or
+    # whitespace, so a `/uploads/` inside a longer path never matches. The
+    # URL ends at the first whitespace, quote, angle bracket or closing
+    # parenthesis.
+    return re.sub(r"(?<=[\"'(<\s])(?:https?://[^/\s)\"<>]+)?(/uploads/)([^\s)\"<>]+)", replace, markdown)
+
+
+def embed_diagrams_weasyprint(markdown: str, *, allowed_tools: frozenset[str] | None = None) -> str:
     """Replace diagram code blocks with image references to data URLs.
 
     The fence parsing and the caption/attribute handling are the PDF path's
@@ -117,15 +196,33 @@ def embed_diagrams_weasyprint(markdown: str) -> str:
     files. Captions and figure identifiers survive through the same Markdown
     image syntax as in the LaTeX path, so pandoc-crossref keeps working.
 
+    With `allowed_tools`, the render is for untrusted input: a block whose
+    fence names a tool outside the set is not rendered. The block becomes a
+    visible note in the document, and the skip is logged, so the pad author
+    can see why the diagram is missing. A GraphViz block that names one of
+    the file-loading attributes (:data:`WEB_GRAPHVIZ_FILE_ATTRIBUTES`) is
+    skipped the same way, because ``dot`` would read a file the print-step
+    policy cannot see.
+
     :param markdown: Markdown to process.
-    :returns: Markdown with diagram blocks replaced by image references.
+    :param allowed_tools: Fence languages this render may run, or None to run
+        every tool in :data:`PRINT_DIAGRAM_RENDERERS` (the CLI behavior).
+    :returns: Markdown with diagram blocks replaced by image references or
+        notes.
     :raises subprocess.CalledProcessError: if a diagram command fails.
     """
 
     def replace(match: re.Match) -> str:
         tool = match.group(1)
+        content = match.group(6)
+        if allowed_tools is not None and (
+            tool not in allowed_tools
+            or (tool == "graphviz" and any(f"{name}=" in content for name in WEB_GRAPHVIZ_FILE_ATTRIBUTES))
+        ):
+            logging.warning("Skipped a %s diagram: not supported on this render route", tool)
+            return _web_unsupported_note(tool)
         caption = match.group(3) if match.group(3) else ""
-        url = PRINT_DIAGRAM_RENDERERS[tool](match.group(6))
+        url = PRINT_DIAGRAM_RENDERERS[tool](content)
         return pandoc.diagram_image(caption, url, match.group(5) or "")
 
     return pandoc.diagram_fence_pattern().sub(replace, markdown)
@@ -187,11 +284,27 @@ def base_url() -> Path:
     return Path(os.environ["WORK_DIR"]) if "WORK_DIR" in os.environ else Path.cwd()
 
 
-#: Front-matter keys that make pandoc or citeproc read a file from disk.
-#: The web render drops them, so an untrusted pad cannot make the render
-#: print the content of a file on the container. Inline `references`
-#: metadata stays supported; a bibliography file must go through the CLI.
-EXTERNAL_FILE_METADATA_KEYS = frozenset({"bibliography", "csl"})
+#: Front-matter keys that the untrusted web render passes to pandoc. The
+#: web route hands a pad to pandoc, and pandoc or citeproc would read any
+#: file that a metadata key names (`bibliography`, `csl`) or print any LaTeX
+#: a key carries (`header-includes`). The web render therefore passes only
+#: the keys the print path supports: the title block, the language, inline
+#: citation data and the `pandoc-options` switches (`toc`, `crossref`).
+#: Metadata outside this list never reaches pandoc. A CLI render passes
+#: everything, because its input comes from the local user.
+WEB_METADATA_KEYS = frozenset(
+    {
+        "title",
+        "subtitle",
+        "author",
+        "date",
+        "lang",
+        "references",
+        "link-citations",
+        "reference-section-title",
+        "pandoc-options",
+    }
+)
 
 
 def render_markdown_weasyprint(
@@ -200,7 +313,9 @@ def render_markdown_weasyprint(
     allowed_roots: Sequence[Path] | None = None,
     base_dir: Path | None = None,
     raw_html: bool = True,
-    allow_external_bibliography: bool = True,
+    metadata_keys: frozenset[str] | None = None,
+    allowed_tools: frozenset[str] | None = None,
+    upload_root: Path | None = None,
 ) -> bytes:
     """Render a Markdown document to a PDF with the WeasyPrint backend.
 
@@ -224,9 +339,16 @@ def render_markdown_weasyprint(
         Defaults to :func:`base_url`.
     :param raw_html: Whether the document's own HTML fragments pass through.
         The web render sets this to False, because a pad is untrusted input.
-    :param allow_external_bibliography: Whether `bibliography` and `csl`
-        front-matter keys survive. The web render sets this to False, so a
-        pad cannot make the render read a file from the container.
+    :param metadata_keys: The front-matter keys that reach pandoc, or None to
+        pass everything. The web render passes :data:`WEB_METADATA_KEYS`, so
+        a pad cannot name a file (`bibliography`, `csl`) or carry LaTeX
+        (`header-includes`) through metadata.
+    :param allowed_tools: Diagram tools this render may run. The web render
+        passes :data:`WEB_DIAGRAM_TOOLS`; see
+        :func:`embed_diagrams_weasyprint` for what happens to the rest.
+    :param upload_root: Directory to rewrite HedgeDoc upload URLs into, or
+        None to leave the URLs alone (the CLI behavior). The web render
+        passes the mounted upload root; see :func:`embed_upload_images`.
     :returns: The PDF as bytes.
     :raises MissingBackendError: if the optional WeasyPrint dependency is
         not installed.
@@ -238,9 +360,10 @@ def render_markdown_weasyprint(
     if base_dir is None:
         base_dir = base_url()
 
-    drop_keys = frozenset() if allow_external_bibliography else EXTERNAL_FILE_METADATA_KEYS
-    markdown, metadata = html.prepare_markdown_html(markdown, drop_metadata_keys=drop_keys)
-    markdown = embed_diagrams_weasyprint(markdown)
+    if upload_root is not None:
+        markdown = embed_upload_images(markdown, upload_root)
+    markdown, metadata = html.prepare_markdown_html(markdown, allowed_metadata_keys=metadata_keys)
+    markdown = embed_diagrams_weasyprint(markdown, allowed_tools=allowed_tools)
     markdown = pandoc.append_references(markdown, metadata)
 
     command = determine_pandoc_print_arguments(metadata, raw_html=raw_html)
@@ -255,7 +378,16 @@ def render_markdown_weasyprint(
         raise subprocess.CalledProcessError(process.returncode, " ".join(command), stdout, stderr)
 
     html_document = stdout.decode("utf-8").replace(
-        "/*PRINT-CSS*/", (pandoc._RESOURCES / "print.css").read_text()
+        "/*PRINT-CSS*/",
+        # The token colors come from the repository's own stylesheet for the
+        # pandoc token classes (same file as the HTML export uses), so every
+        # class pandoc emits is colored and the palette matches the HTML
+        # export. It rides after print.css here, and its selectors carry the
+        # `markdown-body` class of the print template, so they win over the
+        # default pygments colors that pandoc inlines.
+        (pandoc._RESOURCES / "print.css").read_text()
+        + "\n"
+        + (pandoc._RESOURCES / "syntax-light.css").read_text(),
     )
     document = weasyprint_module.HTML(
         string=html_document,

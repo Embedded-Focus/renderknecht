@@ -61,9 +61,12 @@ nav#TOC > ul { padding-left: 0; }
 nav#TOC li a { text-decoration: none; color: #1a1a1a; }
 nav#TOC a::after { content: leader('.') " " target-counter(attr(href), page); }
 
-/* Code. Long lines wrap instead of leaving the page. The colors below are
- * the default light pygments palette; pandoc writes the token classes when
- * the command uses --syntax-highlighting=pygments. */
+/* Code. Long lines wrap instead of leaving the page. The colors of the
+ * pandoc token classes (kw, cf, st, ...) do not live here: pandoc inlines
+ * its own highlighting CSS through the $highlighting-css$ variable of the
+ * template, and the renderer appends the repository's syntax-light.css
+ * after this file, which re-colors every token class with the GitHub light
+ * palette of the HTML export. */
 pre, code, kbd, samp { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 8.5pt; }
 pre {
   background: #f5f5f5;
@@ -76,15 +79,6 @@ pre {
 }
 code { background: #f2f2f2; padding: 0 2pt; border-radius: 2pt; }
 pre code, pre .highlight { background: none; padding: 0; }
-.comment, .citation, .c1, .cm { color: #408080; font-style: italic; }
-.keyword, .k, .kc, .kd, .kn, .kp, .kr, .kv { color: #008000; font-weight: bold; }
-.string, .s, .sa, .sb, .sc, .dl, .sd, .s2, .se, .sh, .si, .sx, .sr, .s1, .ss { color: #ba2121; }
-.number, .m, .mb, .mf, .mh, .mi, .il, .mo, .mx { color: #666666; }
-.builtin, .nb, .name.builtin { color: #008000; }
-.function, .nf { color: #0000ff; }
-.operator, .o { color: #666666; }
-.decorator, .nd { color: #aa22ff; }
-.type, .nc, .nn { color: #0000ff; font-weight: bold; }
 
 /* Tables. The header row repeats on every page the table spans. */
 table {

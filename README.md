@@ -163,10 +163,31 @@ everything and defaults to LaTeX.
 A WeasyPrint render loads local images only. The CLI render resolves
 relative paths against the working directory (`WORK_DIR` in the container),
 like the LaTeX backend does. A remote image (`https://...`) prints as a
-missing image in both backends. In the web service, a WeasyPrint render
-loads images from the HedgeDoc uploads volume only and runs in a separate
-worker process with a time limit and a memory limit. See
-[Resource overrides](#advanced-resource-overrides) for the limit settings.
+missing image in both backends.
+
+In the web service, the rules are stricter, because a pad is untrusted
+input:
+
+- A WeasyPrint render loads images from the HedgeDoc uploads volume only.
+  The worker rewrites the upload URLs that HedgeDoc emits
+  (`https://<host>/uploads/<name>` and `/uploads/<name>`) into that volume,
+  and the render refuses a reference that escapes it, through `..` or
+  through a symlink. Remote fetches are denied.
+- The render runs in a separate worker process with a time limit and a
+  memory limit. See [Resource overrides](#advanced-resource-overrides) for
+  the limit settings.
+- Only the front-matter keys the print path supports reach pandoc: the
+  title block, the language, inline citation data, and the `pandoc-options`
+  switches. A pad cannot name a file through `bibliography` or `csl`, or
+  carry LaTeX through `header-includes`.
+- GraphViz is the only diagram tool the web route renders. Mermaid runs
+  Chromium, which fetches any URL that a node label embeds, and PlantUML
+  hands the pad to its server, which follows `!include` directives. Both
+  would turn a pad into a network request that the render policy never
+  sees. An unsupported diagram becomes a visible note in the PDF, and the
+  worker logs the skip. A GraphViz block that names a file (`image`,
+  `shapefile`, `imagepath` or `fontpath`) is skipped the same way. Render
+  documents with such diagrams from the command line.
 
 ## HTML export
 
@@ -572,9 +593,11 @@ Set `PDF_BACKEND=weasyprint` for the renderknecht service to render its
 ```
 
 A WeasyPrint render for the web route runs in its own worker process with a
-time limit and a memory limit. A pad that renders too long, or that loads an
-asset outside the uploads volume, gets an error response. LaTeX stays the
-default for the route when the variable is not set.
+time limit and a memory limit. A pad that renders too long, or that loads
+an asset outside the uploads volume, gets an error response. GraphViz is
+the only diagram tool the route renders; other diagram blocks become a
+note in the PDF. LaTeX stays the default for the route when the variable
+is not set.
 
 ## Advanced: resource overrides
 
@@ -591,7 +614,10 @@ The wrapper exposes the same override mechanism as the container directly:
 | `PDF_ENGINE` | LaTeX engine that makes the PDF, for example `pdflatex`. The default is `xelatex`. You can use this inside the container only |
 | `PDF_BACKEND` | PDF backend: `latex` (default) or `weasyprint`. The `--pdf-backend` flag wins over it. The wrapper passes the host value into the container |
 | `WEASYPRINT_TIMEOUT` | Wall-clock deadline of one WeasyPrint render in the web service, in seconds. The default is `120`. You can use this inside the container only |
-| `WEASYPRINT_MEM_LIMIT` | Memory limit of the WeasyPrint worker process, in MiB of address space. The default is `1024`. You can use this inside the container only |
+| `WEASYPRINT_MEM_LIMIT` | Memory limit of the WeasyPrint worker process and its subprocesses, in MiB of writable memory (data segment). The default is `1024`. You can use this inside the container only |
+| `WEASYPRINT_DIAGRAM_MEM_LIMIT` | Memory limit of the diagram subprocesses of a WeasyPrint web render, in MiB of writable memory. The default is `4096`. You can use this inside the container only |
+| `MERMAID_MEM_LIMIT_MIB` | Memory limit of the `mmdc` process tree, in MiB of writable memory. Unset by default; the WeasyPrint worker sets it. You can use this inside the container only |
+| `WEASYPRINT_UPLOADS_DIR` | Directory that the WeasyPrint worker treats as the HedgeDoc uploads volume. The default is `/hedgedoc/public/uploads`. You can use this inside the container only |
 
 ```sh
 podman run --rm -i \

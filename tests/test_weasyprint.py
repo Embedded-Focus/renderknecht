@@ -12,7 +12,9 @@ from renderknecht.cli import InvalidBackendError, resolve_pdf_backend
 from renderknecht.cli import main as cli_main
 from renderknecht.renderers import pandoc
 from renderknecht.renderers import weasyprint as weasyprint_backend
+from renderknecht.renderers.html import prepare_markdown_html
 from renderknecht.util.pandoc_wrapper import determine_pandoc_print_arguments
+from tests.pdf_helpers import css_color, pdf_fill_colors, tiny_png
 
 
 @pytest.fixture()
@@ -332,3 +334,230 @@ def test_mermaid_args_can_override_the_print_scale() -> None:
         weasyprint_backend.render_mermaid_png("graph TD\n  A-->B\n")
     command = run.call_args[0][0]
     assert command[-2:] == ["-s", "3"]
+
+
+# Web metadata allowlist
+
+
+def test_web_metadata_allowlist_keeps_only_supported_keys() -> None:
+    """The web policy passes only the keys the print path supports."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown = (
+        "---\ntitle: T\nlang: de\nbibliography: /etc/passwd\ncsl: /etc/passwd\n"
+        "header-includes: '\\usepackage{evil}'\ntheme: dark\npandoc-options: [toc]\n---\n# One\n"
+    )
+    _, metadata = prepare_markdown_html(markdown, allowed_metadata_keys=weasyprint_backend.WEB_METADATA_KEYS)
+    assert metadata["title"] == "T"
+    assert metadata["lang"] == "de"
+    assert metadata["pandoc-options"] == ["toc"]
+    assert "bibliography" not in metadata
+    assert "csl" not in metadata
+    assert "header-includes" not in metadata
+    assert "theme" not in metadata
+
+
+def test_web_metadata_allowlist_applies_to_the_preamble_too() -> None:
+    """A preamble key outside the allowlist never reaches the web render."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    _, metadata = prepare_markdown_html(
+        "---\ntitle: T\ntheme: dark\n---\n", allowed_metadata_keys=weasyprint_backend.WEB_METADATA_KEYS
+    )
+    assert metadata == {"title": "T"}
+
+
+# HedgeDoc upload URL mapping
+
+
+def test_embed_upload_images_rewrites_the_hedgedoc_url_forms(tmp_path: Path) -> None:
+    """Absolute and host-relative upload URLs both land in the mount."""
+    (tmp_path / "smoke.png").write_bytes(b"png")
+    markdown = "![a](http://app:3000/uploads/smoke.png) and ![b](/uploads/smoke.png)\n"
+    mapped = weasyprint_backend.embed_upload_images(markdown, tmp_path)
+    assert str(tmp_path / "smoke.png") in mapped
+    assert "/uploads/" not in mapped
+
+
+def test_embed_upload_images_leaves_a_traversal_escape_untouched(tmp_path: Path) -> None:
+    """A URL that escapes the root stays a URL, so the fetcher blocks it."""
+    markdown = "![a](/uploads/../../etc/passwd)\n"
+    mapped = weasyprint_backend.embed_upload_images(markdown, tmp_path)
+    assert mapped == markdown
+
+
+def test_embed_upload_images_leaves_a_symlink_escape_untouched(tmp_path: Path) -> None:
+    """A symlink inside the root that points out of it does not get mapped."""
+    secret = tmp_path.parent / "secret.png"
+    secret.write_bytes(b"png")
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "innocent.png").symlink_to(secret)
+    markdown = "![a](/uploads/innocent.png)\n"
+    mapped = weasyprint_backend.embed_upload_images(markdown, uploads)
+    assert mapped == markdown
+
+
+def test_embed_upload_images_maps_symlinks_that_stay_inside(tmp_path: Path) -> None:
+    """A symlink to a sibling inside the root is a valid upload reference."""
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "real.png").write_bytes(b"png")
+    (uploads / "link.png").symlink_to(uploads / "real.png")
+    mapped = weasyprint_backend.embed_upload_images("![a](/uploads/link.png)\n", uploads)
+    assert mapped == f"![a]({(uploads / 'real.png').resolve()})\n"
+
+
+def test_embed_upload_images_decodes_percent_escapes(tmp_path: Path) -> None:
+    """HedgeDoc percent-encodes some upload names; the path must unquote."""
+    (tmp_path / "a b.png").write_bytes(b"png")
+    mapped = weasyprint_backend.embed_upload_images("![a](/uploads/a%20b.png)\n", tmp_path)
+    assert str(tmp_path / "a b.png") in mapped
+
+
+def test_embed_upload_images_leaves_other_urls_alone(tmp_path: Path) -> None:
+    """URLs that are not uploads keep their form."""
+    markdown = "![a](https://example.com/images/x.png) ![b](local.png)\n"
+    assert weasyprint_backend.embed_upload_images(markdown, tmp_path) == markdown
+
+
+# Diagram tool policy of the web render
+
+
+def test_web_render_skips_unsupported_diagram_tools() -> None:
+    """Mermaid and PlantUML blocks become visible notes on the web route."""
+    markdown = "```mermaid\ngraph TD\n  A-->B\n```\n\ntext\n\n```plantuml\n@startuml\n@enduml\n```"
+    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+        result = weasyprint_backend.embed_diagrams_weasyprint(
+            markdown, allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS
+        )
+    run.assert_not_called(), "no diagram subprocess may start for a skipped tool"
+    assert "Unsupported diagram: `mermaid`" in result
+    assert "Unsupported diagram: `plantuml`" in result
+    assert "graph TD" not in result
+
+
+def test_web_render_skips_graphviz_blocks_that_name_files() -> None:
+    """A GraphViz block that makes dot read a file gets the note too."""
+    markdown = '```graphviz\ndigraph G { a [image="/etc/passwd"]; a -> b }\n```'
+    with patch("renderknecht.renderers.pandoc.render_graphviz") as render:
+        result = weasyprint_backend.embed_diagrams_weasyprint(
+            markdown, allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS
+        )
+    render.assert_not_called()
+    assert "Unsupported diagram: `graphviz`" in result
+
+
+def test_web_render_renders_plain_graphviz_blocks() -> None:
+    """A GraphViz block without file attributes renders on the web route."""
+    with patch("renderknecht.renderers.pandoc.render_graphviz", return_value="<svg>g</svg>") as render:
+        result = weasyprint_backend.embed_diagrams_weasyprint(
+            "```graphviz\ndigraph G { a -> b }\n```", allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS
+        )
+    render.assert_called_once()
+    assert "data:image/svg+xml;base64," in result
+
+
+def test_cli_render_runs_every_diagram_tool() -> None:
+    """Without the web policy, a Mermaid block still renders."""
+    markdown = "```mermaid\ngraph TD\n  A-->B\n```"
+    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+        _fake_mmdc_png(run)
+        result = weasyprint_backend.embed_diagrams_weasyprint(markdown)
+    assert result.startswith("\n!["), "the CLI render embeds the diagram"
+    assert "Unsupported diagram" not in result
+
+
+# Memory limit of the diagram subprocesses
+
+
+def test_mmdc_applies_the_configured_memory_limit() -> None:
+    """MERMAID_MEM_LIMIT_MIB reaches the mmdc process as a data-segment limit."""
+    os.environ["MERMAID_MEM_LIMIT_MIB"] = "2048"
+    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0, stdout=b"", stderr=b"")
+        pandoc._spawn_mmdc(["mmdc"])
+    assert run.call_args.kwargs["preexec_fn"] is not None
+
+
+def test_mmdc_runs_without_a_memory_limit_by_default() -> None:
+    """The CLI render carries no limit unless the environment sets one."""
+    os.environ.pop("MERMAID_MEM_LIMIT_MIB", None)
+    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0, stdout=b"", stderr=b"")
+        pandoc._spawn_mmdc(["mmdc"])
+    assert "preexec_fn" not in run.call_args.kwargs
+
+
+def test_mmdc_rejects_a_bogus_memory_limit() -> None:
+    os.environ["MERMAID_MEM_LIMIT_MIB"] = "0"
+    with pytest.raises(ValueError):
+        pandoc._spawn_mmdc(["mmdc"])
+
+
+# Real renders of the web policy paths (no mocks of the rendering path)
+
+
+def test_render_with_web_policy_embeds_a_hedgedoc_upload(tmp_path: Path) -> None:
+    """The upload URL forms of HedgeDoc end up as embedded images in the PDF."""
+    pytest.importorskip("weasyprint")
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "smoke.png").write_bytes(tiny_png())
+    markdown = (
+        "---\ntitle: T\n---\n# Pad\n\n"
+        "![absolute](http://app:3000/uploads/smoke.png)\n\n"
+        "![relative](/uploads/smoke.png)\n"
+    )
+    pdf = weasyprint_backend.render_markdown_weasyprint(
+        markdown,
+        allowed_roots=[uploads],
+        base_dir=tmp_path,
+        upload_root=uploads,
+        metadata_keys=weasyprint_backend.WEB_METADATA_KEYS,
+    )
+    assert pdf.startswith(b"%PDF")
+    # One image XObject per picture; two references to the same file may
+    # deduplicate, so at least one must be there.
+    assert pdf.count(b"/Subtype /Image") >= 1
+
+
+def test_render_with_web_policy_blocks_an_out_of_root_upload(tmp_path: Path) -> None:
+    """An upload reference that escapes the mount prints without the image."""
+    pytest.importorskip("weasyprint")
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(tiny_png())
+    markdown = "# Pad\n\n![escape](/uploads/../secret.png)\n"
+    pdf = weasyprint_backend.render_markdown_weasyprint(
+        markdown,
+        allowed_roots=[tmp_path / "uploads"],
+        base_dir=tmp_path,
+        upload_root=tmp_path / "uploads",
+        metadata_keys=weasyprint_backend.WEB_METADATA_KEYS,
+    )
+    assert pdf.startswith(b"%PDF")
+    assert b"/Subtype /Image" not in pdf
+
+
+def test_render_prints_distinct_colors_for_keywords_and_strings(tmp_path: Path) -> None:
+    """The print path colors pandoc's token classes with two different colors."""
+    pytest.importorskip("weasyprint")
+    code = '```python\ndef f(x):\n    return "pos"  # note\n```\n'
+    pdf = weasyprint_backend.render_markdown_weasyprint(code, base_dir=tmp_path)
+    colors = pdf_fill_colors(pdf)
+    # #cf222e is the keyword group of syntax-light.css, #0a3069 the string group.
+    assert css_color((0xCF, 0x22, 0x2E)) + b" rg" in colors
+    assert css_color((0x0A, 0x30, 0x69)) + b" rg" in colors
+
+
+def test_pandoc_print_emits_the_pygment_token_classes() -> None:
+    """A real pandoc run marks up code with kw, cf and st spans."""
+    if os.environ.get("PREAMBLE_YAML") != "/dev/null":
+        os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown, metadata = prepare_markdown_html('```python\ndef f(x):\n    return "pos"\n```\n')
+    command = determine_pandoc_print_arguments(metadata)
+    process = subprocess.run(command, input=markdown.encode(), capture_output=True)  # noqa: S603
+    assert process.returncode == 0, process.stderr.decode()
+    html_document = process.stdout.decode()
+    assert '<span class="kw">' in html_document
+    assert '<span class="cf">' in html_document
+    assert '<span class="st">' in html_document
+    assert "code span.kw" in html_document, "the template must carry pandoc's highlighting CSS"

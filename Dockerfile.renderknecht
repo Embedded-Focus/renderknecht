@@ -305,9 +305,12 @@ RUN mkdir -p /etc/renderknecht \
 
 # One Mermaid render at build time, so a broken browser fails here and not on
 # the first real document. The check looks for a font in the PDF, because
-# Chrome draws no text when it finds no font on the system.
+# Chrome draws no text when it finds no font on the system. The render runs
+# under MERMAID_MEM_LIMIT_MIB, the data-segment bound that the web worker
+# arms for its diagram subprocesses, so a limit that Node or Chromium cannot
+# tolerate stops the build here and not on the first real web render.
 RUN printf 'graph TD\n  A-->B\n' > /tmp/mermaid-smoke.mmd \
-    && mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
+    && MERMAID_MEM_LIMIT_MIB=4096 mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
     && grep -q '%PDF-' /tmp/mermaid-smoke.pdf && grep -q '/Font' /tmp/mermaid-smoke.pdf \
     && test -s /tmp/mermaid-smoke.pdf && rm -f /tmp/mermaid-smoke.mmd /tmp/mermaid-smoke.pdf
 
@@ -330,28 +333,34 @@ ENV PDF_BACKEND=weasyprint
 
 # One render at build time through the real CLI and the default backend
 # selection. The document covers Unicode, a GraphViz diagram as SVG, a
-# Mermaid diagram as PNG and a relative image, which exercises the base URL
-# and the local fetch policy of the CLI render.
+# Mermaid diagram as PNG, a relative image, which exercises the base URL
+# and the local fetch policy of the CLI render, and a code sample, whose
+# keyword and string tokens must print in two different colors (the palette
+# of syntax-light.css).
 COPY docker/smoke-image.png /tmp/smoke-image.png
-RUN printf -- '---\ntitle: Smoke\n---\n\n# One\n\nUnicode: e⁻, H₂O, Über, –.\n\n```graphviz\ndigraph G { a -> b [label="edge"] }\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n![relative image](smoke-image.png)\n' \
+COPY docker/pdf_checks.py /tmp/pdf_checks.py
+RUN printf -- '---\ntitle: Smoke\n---\n\n# One\n\nUnicode: e⁻, H₂O, Über, –.\n\n```python\ndef run(x):\n    return "ok"\n```\n\n```graphviz\ndigraph G { a -> b [label="edge"] }\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n![relative image](smoke-image.png)\n' \
         > /tmp/smoke.md \
     && cd /tmp \
     && renderknecht < /tmp/smoke.md > /tmp/smoke.pdf \
-    && grep -q '%PDF-' /tmp/smoke.pdf \
+    && python3 /tmp/pdf_checks.py check-color /tmp/smoke.pdf cf222e 0a3069 \
     && test "$(stat -c %s /tmp/smoke.pdf)" -gt 10000 \
     && rm -f /tmp/smoke.md /tmp/smoke-image.png /tmp/smoke.pdf
 
-# The HedgeDoc route through the isolated worker: the pad names an upload
-# from the mounted upload root, and the worker must embed it. The smoke
-# image stays a real PNG so the fetcher loads it.
+# The HedgeDoc route through the isolated worker, with the default worker
+# settings. The pad names an upload through the URL form HedgeDoc emits
+# (not the mount path), and it carries a GraphViz diagram, the one diagram
+# tool the web route accepts. The checks look into the PDF: the image
+# XObject proves the upload is embedded, and the diagram's fill color
+# proves the diagram is drawn.
 RUN mkdir -p /hedgedoc/public/uploads \
     && python3 -c "from PIL import Image; Image.new('RGB', (8, 8), (57, 92, 107)).save('/hedgedoc/public/uploads/smoke.png')" \
-    && printf '# Pad\n\n![upload](/uploads/smoke.png)\n' \
+    && printf '# Pad\n\n![upload](http://app:3000/uploads/smoke.png)\n\n```graphviz\ndigraph G { a [style=filled, fillcolor="#cf222e"]; a -> b }\n```\n' \
         | python3 -m renderknecht.web.weasyprint_worker > /tmp/smoke-worker.pdf 2>/tmp/worker.err \
     || { cat /tmp/worker.err >&2; exit 1; } \
-    && grep -q '%PDF-' /tmp/smoke-worker.pdf \
-    && test "$(stat -c %s /tmp/smoke-worker.pdf)" -gt 2000 \
-    && rm -rf /hedgedoc /tmp/smoke-worker.pdf
+    && python3 /tmp/pdf_checks.py check-image /tmp/smoke-worker.pdf \
+    && python3 /tmp/pdf_checks.py check-color /tmp/smoke-worker.pdf cf222e \
+    && rm -rf /hedgedoc /tmp/smoke-worker.pdf /tmp/pdf_checks.py
 
 COPY entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod +x /usr/local/bin/entrypoint
@@ -462,9 +471,12 @@ RUN mkdir -p /etc/renderknecht \
 # One Mermaid render at build time. If mmdc cannot render it, the build stops. A broken
 # browser otherwise fails on the first real document. The second test shows that Chrome
 # put a font in the PDF. Chrome draws no text when it finds no font, so a diagram
-# without text can pass the first test. This test is a hint, not a proof.
+# without text can pass the first test. This test is a hint, not a proof. The render
+# runs under MERMAID_MEM_LIMIT_MIB, the data-segment bound that bounds the mmdc
+# process tree where the caller arms it, so a limit that Node or Chromium cannot
+# tolerate stops the build here.
 RUN printf 'graph TD\n  A-->B\n' > /tmp/mermaid-smoke.mmd \
-    && mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
+    && MERMAID_MEM_LIMIT_MIB=4096 mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
     && grep -q '%PDF-' /tmp/mermaid-smoke.pdf && grep -q '/Font' /tmp/mermaid-smoke.pdf \
     && test -s /tmp/mermaid-smoke.pdf && rm -f /tmp/mermaid-smoke.mmd /tmp/mermaid-smoke.pdf
 

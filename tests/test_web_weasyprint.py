@@ -1,5 +1,6 @@
+import importlib.util
 import os
-import shutil
+import resource
 import signal
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from renderknecht.web import (
     weasyprint_timeout,
     weasyprint_worker,
 )
+from tests.pdf_helpers import css_color, pdf_fill_colors, tiny_png
 
 
 @pytest.fixture()
@@ -49,11 +51,15 @@ pytestmark = pytest.mark.usefixtures("provide_env")
 
 _WORKTREE_ROOT = Path(__file__).resolve().parent.parent
 
+#: Whether the optional WeasyPrint dependency is importable. The worker
+#: subprocess tests need it in the environment that runs the worker.
+_HAS_WEASYPRINT = importlib.util.find_spec("weasyprint") is not None
+
 
 # Worker process
 
 
-@pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc not installed")
+@pytest.mark.skipif(not _HAS_WEASYPRINT, reason="the optional weasyprint dependency is not installed")
 def test_worker_renders_a_pad_to_pdf() -> None:
     """The real worker process turns a pad into a PDF on stdout."""
     os.environ["PREAMBLE_YAML"] = "/dev/null"
@@ -69,10 +75,73 @@ def test_worker_renders_a_pad_to_pdf() -> None:
     assert process.stdout.startswith(b"%PDF")
 
 
+@pytest.mark.skipif(not _HAS_WEASYPRINT, reason="the optional weasyprint dependency is not installed")
+def test_worker_renders_a_pad_with_a_code_sample() -> None:
+    """The real worker colors pandoc's token classes with the print palette."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    process = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "renderknecht.web.weasyprint_worker"],
+        input=b'```python\ndef f(x):\n    return "pos"\n```\n',
+        capture_output=True,
+        cwd=_WORKTREE_ROOT,
+        timeout=120,
+    )
+    assert process.returncode == 0, process.stderr.decode()
+    colors = pdf_fill_colors(process.stdout)
+    # #cf222e is the keyword group of syntax-light.css, #0a3069 the string group.
+    assert css_color((0xCF, 0x22, 0x2E)) + b" rg" in colors
+    assert css_color((0x0A, 0x30, 0x69)) + b" rg" in colors
+
+
+@pytest.mark.skipif(not _HAS_WEASYPRINT, reason="the optional weasyprint dependency is not installed")
+def test_worker_embeds_a_hedgedoc_upload(tmp_path: Path) -> None:
+    """A pad that names an upload through its URL embeds the image bytes."""
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "smoke.png").write_bytes(tiny_png())
+    os.environ["WEASYPRINT_UPLOADS_DIR"] = str(uploads)
+    process = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "renderknecht.web.weasyprint_worker"],
+        input=b"# Pad\n\n![upload](http://app:3000/uploads/smoke.png)\n",
+        capture_output=True,
+        cwd=tmp_path,
+        timeout=120,
+    )
+    assert process.returncode == 0, process.stderr.decode()
+    # A PDF header and a size threshold are not proof; the image XObject is.
+    assert process.stdout.count(b"/Subtype /Image") >= 1
+
+
 def test_worker_rejects_bogus_memory_limit() -> None:
     os.environ["WEASYPRINT_MEM_LIMIT"] = "0"
     with pytest.raises(ValueError):
         weasyprint_worker.apply_memory_limit()
+
+
+def test_worker_memory_limit_bounds_writable_memory() -> None:
+    """The worker limit is a data-segment limit with an unlimited hard cap."""
+    os.environ["WEASYPRINT_MEM_LIMIT"] = "512"
+    with patch("renderknecht.web.weasyprint_worker.resource.setrlimit") as setrlimit:
+        weasyprint_worker.apply_memory_limit()
+    limit = 512 * 1024 * 1024
+    setrlimit.assert_called_once_with(resource.RLIMIT_DATA, (limit, resource.RLIM_INFINITY))
+
+
+def test_worker_exports_the_diagram_memory_limit() -> None:
+    """The Mermaid subprocesses get their own, higher limit to read."""
+    os.environ.pop("WEASYPRINT_DIAGRAM_MEM_LIMIT", None)
+    weasyprint_worker.apply_diagram_memory_limit()
+    assert os.environ["MERMAID_MEM_LIMIT_MIB"] == str(weasyprint_worker.DEFAULT_DIAGRAM_MEM_LIMIT_MIB)
+    os.environ["WEASYPRINT_DIAGRAM_MEM_LIMIT"] = "2048"
+    weasyprint_worker.apply_diagram_memory_limit()
+    assert os.environ["MERMAID_MEM_LIMIT_MIB"] == "2048"
+
+
+def test_worker_rejects_bogus_diagram_memory_limit() -> None:
+    os.environ["WEASYPRINT_DIAGRAM_MEM_LIMIT"] = "-1"
+    with pytest.raises(ValueError):
+        weasyprint_worker.apply_diagram_memory_limit()
 
 
 def test_worker_allowed_roots_follow_the_upload_mount(tmp_path: Path) -> None:
@@ -82,6 +151,25 @@ def test_worker_allowed_roots_follow_the_upload_mount(tmp_path: Path) -> None:
     uploads.mkdir()
     with patch.object(weasyprint_worker, "UPLOADS_DIR", uploads):
         assert weasyprint_worker.allowed_roots() == [uploads]
+
+
+def test_worker_maps_upload_urls_into_the_mount(tmp_path: Path) -> None:
+    """The worker rewrites the HedgeDoc upload URL forms before the render."""
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    markdown = "![a](http://app:3000/uploads/smoke.png) ![b](/uploads/smoke.png)\n"
+    with (
+        patch.object(weasyprint_worker, "UPLOADS_DIR", uploads),
+        # Do not cap the pytest process itself; only the render call matters.
+        patch.object(weasyprint_worker, "apply_memory_limit"),
+        patch.object(weasyprint_backend, "render_markdown_weasyprint", return_value=b"%PDF") as render,
+        # main() reads stdin; the call below feeds it through the patched
+        # renderer only. The mapping must reach it as `upload_root`.
+        patch.object(sys, "stdin", MagicMock(buffer=MagicMock(read=lambda: markdown.encode()))),
+    ):
+        assert weasyprint_worker.main() == 0
+    assert render.call_args.kwargs["upload_root"] == uploads
+    assert render.call_args.kwargs["allowed_roots"] == [uploads]
 
 
 def test_worker_reports_failure_on_stderr_with_nonzero_exit() -> None:
@@ -120,7 +208,11 @@ def test_web_render_restricts_pandoc_inputs() -> None:
         patch.object(weasyprint_backend, "make_url_fetcher", return_value=lambda url: {}),
     ):
         weasyprint_backend.render_markdown_weasyprint(
-            markdown, allowed_roots=[], raw_html=False, allow_external_bibliography=False
+            markdown,
+            allowed_roots=[],
+            raw_html=False,
+            metadata_keys=weasyprint_backend.WEB_METADATA_KEYS,
+            allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS,
         )
     command = pandoc_popen.call_args[0][0]
     input_markdown = popen.communicate.call_args.kwargs["input"].decode()
