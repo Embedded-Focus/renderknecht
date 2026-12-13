@@ -18,6 +18,7 @@ import subprocess
 import zlib
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -26,6 +27,9 @@ from renderknecht.util.pandoc_wrapper import (
     resolve_footer_logo,
 )
 from tests.pdf_helpers import pdf_stroke_colors
+
+if TYPE_CHECKING:
+    from weasyprint import Document
 
 #: Repository root, for paths into the resources and the examples.
 _ROOT = Path(__file__).resolve().parent.parent
@@ -71,18 +75,22 @@ def _run_pandoc(markdown: str, args: list[str]) -> str:
     return process.stdout.decode()
 
 
-def _render_pdf(markdown: str, args: list[str]) -> bytes:
-    """Run the print pipeline and return the PDF bytes.
+def _layout_document(markdown: str, args: list[str]) -> Document:
+    """Run Pandoc and lay out the document in WeasyPrint.
 
     :param markdown: The document source.
     :param args: The pandoc argument list from the argument builder.
-    :returns: The PDF bytes.
+    :returns: The laid-out document.
     """
     import weasyprint  # noqa: PLC0415
 
     css = "\n".join(path.read_text() for path in (_PRINT_CSS, _SYNTAX_CSS, _PREMIUM_CSS))
     html = _run_pandoc(markdown, args).replace("/*PRINT-CSS*/", css)
-    return weasyprint.HTML(string=html, base_url=str(_ROOT)).write_pdf()
+    return weasyprint.HTML(string=html, base_url=str(_ROOT)).render()
+
+
+def _render_pdf(markdown: str, args: list[str]) -> bytes:
+    return _layout_document(markdown, args).write_pdf()
 
 
 @pytest.mark.usefixtures("provide_env")
@@ -293,6 +301,34 @@ class FooterRuleTest:
         # drops trailing zeros: 0.831373, not 0.831372...).
         fills = _fill_colors(pdf)
         assert b"0.831373 0.823529 0.807843 rg" in fills
+
+
+@pytest.mark.usefixtures("provide_env")
+def test_footer_logo_fits_inside_portrait_and_landscape_pages() -> None:
+    pytest.importorskip("weasyprint")
+    os.environ["FOOTER_LOGO_SVG"] = str(_ROOT / "examples" / "footer-logo.svg")
+    markdown = "Portrait text.\n\n<!-- landscape -->\n\nLandscape text.\n"
+    document = _layout_document(markdown, determine_pandoc_print_arguments({}))
+    portrait, landscape = document.pages
+    assert portrait.width < portrait.height
+    assert landscape.width > landscape.height
+    for page in document.pages:
+        (logo,) = (box for box in page._page_box.descendants() if box.element_tag == "img")
+        assert page.height - (logo.position_y + logo.margin_height()) >= 12
+
+
+def test_bibliography_number_starts_on_the_same_line_as_the_entry() -> None:
+    pytest.importorskip("weasyprint")
+    markdown = (
+        "---\nreferences:\n- id: sample\n  type: book\n  title: Bibliography Sample\n---\n\n"
+        "# Report\n\nSee [@sample].\n"
+    )
+    document = _layout_document(markdown, determine_pandoc_print_arguments({}))
+    boxes = list(document.pages[0]._page_box.descendants())
+    label = next(box for box in boxes if getattr(box, "text", "") == "[1]" and box.element_tag == "div")
+    title = next(box for box in boxes if getattr(box, "text", "") == "Bibliography Sample")
+    assert title.position_x > label.position_x
+    assert title.position_y == pytest.approx(label.position_y)
 
 
 def _fill_colors(pdf: bytes) -> set[bytes]:

@@ -340,9 +340,8 @@
  * one continuous rule on the page box, the fields below it. */
 @page landscape {
   size: A4 landscape;
-  margin: 20mm 18mm 20mm 18mm;
+  margin: 20mm 18mm 14mm 18mm;
   border-bottom: 0.5pt solid #d4d2ce;
-  margin-bottom: 8mm;
   @bottom-left {
     content: string(runningtitle);
     font-family: "Raleway", "Liberation Sans", "DejaVu Sans", sans-serif;
@@ -440,7 +439,7 @@
  * with `content: element(footerlogo)`, so every ordinary page shares one
  * copy. The dimensions are capped so an oversized file cannot flood the
  * margin box; the auto pair keeps the aspect ratio. */
-.footer-logo {
+.markdown-body .footer-logo {
   position: running(footerlogo);
   height: 6mm;
   width: auto;

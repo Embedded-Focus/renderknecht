@@ -41,9 +41,8 @@
 
 @page {
   size: A4;
-  /* 24 mm at the sides like the reference; the bottom margin carries the
-   * footer, so it is a bit deeper than the top margin. */
-  margin: 18mm 24mm 20mm 24mm;
+  /* Leave room below the rule for the SVG logo and its top padding. */
+  margin: 18mm 24mm 14mm 24mm;
   @bottom-left {
     content: string(runningtitle);
     font-family: "Raleway", "Liberation Sans", "DejaVu Sans", sans-serif;
@@ -74,7 +73,6 @@
    * so the line has no gaps where a footer field is empty. The margin boxes
    * sit below it and share its padding. */
   border-bottom: 0.5pt solid #d4d2ce;
-  margin-bottom: 8mm;
 }
 
 /* The dedicated cover: no footer rule, no running title, no page number. */
@@ -196,14 +194,17 @@ h4, h5, h6 {
 
 /* ---------- Table of contents ------------------------------------------- */
 
-/* With page references. The entry links are the anchors pandoc generates;
- * the ::after rule reads the page number of the target heading from the
- * layout. */
+/* Keep the nested list structure for navigation. Bold titles and spacing
+ * mark the main sections while every entry starts at the same left edge. */
 nav#TOC { break-after: page; }
-nav#TOC ul { list-style: none; padding-left: 1.2em; margin: 0.2em 0; }
-nav#TOC > ul { padding-left: 0; }
-nav#TOC li a { text-decoration: none; color: #242424; }
-nav#TOC a::after { content: leader('.') " " target-counter(attr(href), page); }
+nav#TOC ul { list-style: none; padding: 0; margin: 0; }
+nav#TOC > ul > li + li { margin-top: 0.65em; }
+nav#TOC li a { text-decoration: none; color: #242424; font-size: 9.5pt; font-weight: 400; }
+nav#TOC > ul > li > a { font-size: 11pt; font-weight: 700; }
+nav#TOC a::after {
+  content: leader('.') " " target-counter(attr(href), page);
+  font-weight: 400;
+}
 
 /* ---------- Code --------------------------------------------------------- */
 
@@ -302,11 +303,21 @@ hr {
 
 /* ---------- Footnotes and links ------------------------------------------ */
 
+/* Citeproc writes numbered entries with separate blocks for the label and
+ * the text. Leave a gutter so wrapped lines line up with the entry text. */
+.csl-left-margin {
+  float: left;
+  width: 2.75em;
+}
+.csl-right-inline { margin-left: 2.75em; }
+
 /* Pandoc writes linked endnotes into a section at the end of the document,
  * so they print on the last pages. The back-link arrow repeats after every
  * note, which reads as noise on paper; it stays visible for screen readers
  * and is hidden in print. */
 section.footnotes { font-size: 9pt; }
+section.footnotes > ol { padding-left: 0; list-style-position: inside; }
+section.footnotes > ol > li > p:first-child { display: inline; }
 a.footnote-back { text-decoration: none; visibility: hidden; font-size: 0; }
 
 a {
