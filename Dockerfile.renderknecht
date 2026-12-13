@@ -305,12 +305,9 @@ RUN mkdir -p /etc/renderknecht \
 
 # One Mermaid render at build time, so a broken browser fails here and not on
 # the first real document. The check looks for a font in the PDF, because
-# Chrome draws no text when it finds no font on the system. The render runs
-# under MERMAID_MEM_LIMIT_MIB, the data-segment bound that the web worker
-# arms for its diagram subprocesses, so a limit that Node or Chromium cannot
-# tolerate stops the build here and not on the first real web render.
+# Chrome draws no text when it finds no font on the system.
 RUN printf 'graph TD\n  A-->B\n' > /tmp/mermaid-smoke.mmd \
-    && MERMAID_MEM_LIMIT_MIB=4096 mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
+    && mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
     && grep -q '%PDF-' /tmp/mermaid-smoke.pdf && grep -q '/Font' /tmp/mermaid-smoke.pdf \
     && test -s /tmp/mermaid-smoke.pdf && rm -f /tmp/mermaid-smoke.mmd /tmp/mermaid-smoke.pdf
 
@@ -349,18 +346,20 @@ RUN printf -- '---\ntitle: Smoke\n---\n\n# One\n\nUnicode: e⁻, H₂O, Über, �
 
 # The HedgeDoc route through the isolated worker, with the default worker
 # settings. The pad names an upload through the URL form HedgeDoc emits
-# (not the mount path), and it carries a GraphViz diagram, the one diagram
-# tool the web route accepts. The checks look into the PDF: the image
-# XObject proves the upload is embedded, and the diagram's fill color
-# proves the diagram is drawn.
+# (not the mount path), and it carries a Mermaid block, which the web route
+# does not render. The checks look into the PDF and the worker's log: the
+# image XObject proves the upload is embedded, the fill colors prove the
+# code tokens are colored, and the log line proves the route reports the
+# unsupported diagram.
 RUN mkdir -p /hedgedoc/public/uploads \
     && python3 -c "from PIL import Image; Image.new('RGB', (8, 8), (57, 92, 107)).save('/hedgedoc/public/uploads/smoke.png')" \
-    && printf '# Pad\n\n![upload](http://app:3000/uploads/smoke.png)\n\n```graphviz\ndigraph G { a [style=filled, fillcolor="#cf222e"]; a -> b }\n```\n' \
+    && printf '# Pad\n\n![upload](http://app:3000/uploads/smoke.png)\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n```python\ndef run(x):\n    return "ok"\n```\n' \
         | python3 -m renderknecht.web.weasyprint_worker > /tmp/smoke-worker.pdf 2>/tmp/worker.err \
     || { cat /tmp/worker.err >&2; exit 1; } \
+    && grep -q 'Skipped a mermaid diagram' /tmp/worker.err \
     && python3 /tmp/pdf_checks.py check-image /tmp/smoke-worker.pdf \
-    && python3 /tmp/pdf_checks.py check-color /tmp/smoke-worker.pdf cf222e \
-    && rm -rf /hedgedoc /tmp/smoke-worker.pdf /tmp/pdf_checks.py
+    && python3 /tmp/pdf_checks.py check-color /tmp/smoke-worker.pdf cf222e 0a3069 \
+    && rm -rf /hedgedoc /tmp/smoke-worker.pdf /tmp/worker.err /tmp/pdf_checks.py
 
 COPY entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod +x /usr/local/bin/entrypoint
@@ -471,12 +470,9 @@ RUN mkdir -p /etc/renderknecht \
 # One Mermaid render at build time. If mmdc cannot render it, the build stops. A broken
 # browser otherwise fails on the first real document. The second test shows that Chrome
 # put a font in the PDF. Chrome draws no text when it finds no font, so a diagram
-# without text can pass the first test. This test is a hint, not a proof. The render
-# runs under MERMAID_MEM_LIMIT_MIB, the data-segment bound that bounds the mmdc
-# process tree where the caller arms it, so a limit that Node or Chromium cannot
-# tolerate stops the build here.
+# without text can pass the first test. This test is a hint, not a proof.
 RUN printf 'graph TD\n  A-->B\n' > /tmp/mermaid-smoke.mmd \
-    && MERMAID_MEM_LIMIT_MIB=4096 mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
+    && mmdc -i /tmp/mermaid-smoke.mmd -o /tmp/mermaid-smoke.pdf -p /etc/renderknecht/puppeteer.json \
     && grep -q '%PDF-' /tmp/mermaid-smoke.pdf && grep -q '/Font' /tmp/mermaid-smoke.pdf \
     && test -s /tmp/mermaid-smoke.pdf && rm -f /tmp/mermaid-smoke.mmd /tmp/mermaid-smoke.pdf
 

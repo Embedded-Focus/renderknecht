@@ -1,5 +1,6 @@
 import importlib.resources
 import os
+from pathlib import Path
 
 from .yaml import YAMLMetadata
 
@@ -133,7 +134,9 @@ def determine_pandoc_arguments(metadata: YAMLMetadata) -> list[str]:
     return pandoc_args
 
 
-def _common_html_arguments(metadata: YAMLMetadata, *, raw_html: bool) -> list[str]:
+def _common_html_arguments(
+    metadata: YAMLMetadata, *, raw_html: bool, document_metadata: bool = True
+) -> list[str]:
     """Build the pandoc arguments that every HTML-based output shares.
 
     The shared part is the Markdown dialect of the PDF path plus task lists,
@@ -144,6 +147,11 @@ def _common_html_arguments(metadata: YAMLMetadata, *, raw_html: bool) -> list[st
     :param metadata: Document metadata with the `pandoc-options` entries.
     :param raw_html: Whether the document's own HTML fragments pass through.
         The web render sets this to False, because a pad is untrusted input.
+    :param document_metadata: Whether pandoc parses YAML metadata blocks in
+        the document. The web render turns this off, because pandoc accepts
+        YAML blocks anywhere in the text and an untrusted document could
+        carry metadata in its body; its approved metadata reaches pandoc
+        through `--metadata-file` instead.
     :returns: The shared part of the pandoc argument list.
     """
     pandoc_options: list = (metadata or {}).get("pandoc-options", [])
@@ -156,7 +164,8 @@ def _common_html_arguments(metadata: YAMLMetadata, *, raw_html: bool) -> list[st
         # flavored Markdown alone would reinterpret documents that already
         # render correctly through the PDF path.
         "markdown+citations+grid_tables+implicit_figures+table_captions+tex_math_dollars+task_lists"
-        + ("" if raw_html else "-raw_html"),
+        + ("" if raw_html else "-raw_html")
+        + ("" if document_metadata else "-yaml_metadata_block"),
         "-t",
         "html5",
     ]
@@ -181,7 +190,9 @@ def _common_html_arguments(metadata: YAMLMetadata, *, raw_html: bool) -> list[st
     return pandoc_args
 
 
-def determine_pandoc_print_arguments(metadata: YAMLMetadata, *, raw_html: bool = True) -> list[str]:
+def determine_pandoc_print_arguments(
+    metadata: YAMLMetadata, *, raw_html: bool = True, metadata_file: Path | None = None
+) -> list[str]:
     """Build the pandoc command that produces the input for WeasyPrint.
 
     The command shares its Markdown dialect, citeproc/CSL setup and filter
@@ -195,9 +206,17 @@ def determine_pandoc_print_arguments(metadata: YAMLMetadata, *, raw_html: bool =
     :param metadata: Document metadata with the `pandoc-options` entries.
     :param raw_html: Whether the document's own HTML fragments pass through.
         The web render sets this to False, because a pad is untrusted input.
+    :param metadata_file: YAML file that carries the pandoc metadata, or None
+        to read the metadata from the document's front matter. When set, the
+        document's YAML metadata blocks are not parsed, so an untrusted
+        document cannot carry metadata in its body. The CLI render leaves
+        this unset and keeps front-matter metadata.
     :returns: The pandoc argument list for the WeasyPrint print path.
     """
-    return _common_html_arguments(metadata, raw_html=raw_html) + [
+    pandoc_args = _common_html_arguments(metadata, raw_html=raw_html, document_metadata=metadata_file is None)
+    if metadata_file is not None:
+        pandoc_args += ["--metadata-file", str(metadata_file)]
+    return pandoc_args + [
         "--template",
         str(_RESOURCES / "pdf-template.html"),
         # pygments makes pandoc mark up the code tokens with span classes;

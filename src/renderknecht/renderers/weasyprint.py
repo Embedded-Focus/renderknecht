@@ -20,10 +20,11 @@ at print resolution, while GraphViz and PlantUML keep their SVG.
 Web policy: :func:`render_markdown_weasyprint` carries the settings for
 renders of untrusted input (the HedgeDoc web route). It maps HedgeDoc upload
 URLs into the mounted upload root, passes only the metadata of
-:data:`WEB_METADATA_KEYS` to pandoc, renders only the diagram tools of
-:data:`WEB_DIAGRAM_TOOLS`, and turns off the document's own HTML fragments.
-The URL fetcher bounds the local files the print step may read; the diagram
-allowlist bounds what the preparation step may run.
+:data:`WEB_METADATA_KEYS` to pandoc (through a metadata file, with YAML
+blocks in the document unparsed), runs no diagram tool, and turns off the
+document's own HTML fragments. The URL fetcher bounds the local files the
+print step may read; the empty diagram allowlist bounds what the
+preparation step may run.
 """
 
 import base64
@@ -32,11 +33,14 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
+
+import yaml
 
 from ..util.pandoc_wrapper import determine_pandoc_print_arguments
 from . import html, pandoc
@@ -116,36 +120,28 @@ PRINT_DIAGRAM_RENDERERS: dict[str, Callable[[str], str]] = {
     "plantuml": lambda markup: _data_url("image/svg+xml", pandoc.render_plantuml(markup).encode()),
 }
 
-#: Diagram tools that the untrusted web render accepts, until diagram
-#: subprocesses run under their own resource policy. GraphViz renders locally
-#: through the ``dot`` library call: it fetches nothing from the network.
-#: Mermaid and PlantUML stay out. Mermaid runs Chromium, which fetches any
-#: URL that a node label embeds as an image. PlantUML hands the pad content
-#: to the PlantUML server, which follows ``!include`` directives and fetches
-#: URLs from the compose network. Both would turn a pad into a request that
-#: the URL fetcher of the print step never sees.
-WEB_DIAGRAM_TOOLS = frozenset({"graphviz"})
-
-#: GraphViz attributes that make ``dot`` read a file from disk. A web diagram
-#: that names one is treated like an unsupported tool: the policy of the
-#: print step (the URL fetcher) cannot reach into the preparation step, so
-#: the file read must not happen there. The list covers the file-loading
-#: surface of the graphviz documentation; a new attribute of that kind needs
-#: an entry here.
-WEB_GRAPHVIZ_FILE_ATTRIBUTES = ("shapefile", "image", "imagepath", "fontpath")
+#: Diagram tools that the untrusted web render accepts. The set is empty:
+#: no diagram tool runs on this route until each one runs under restricted
+#: filesystem and network access. GraphViz reads files that the diagram
+#: names (`image`, `shapefile`, `fontpath`), Mermaid runs Chromium, which
+#: fetches any URL that a node label embeds as an image, and PlantUML hands
+#: the pad content to its server, which follows ``!include`` directives.
+#: All three would reach files or hosts that the fetcher of the print step
+#: never sees, and a text guard for the GraphViz attributes cannot enforce
+#: the policy, because valid DOT can spell one attribute many ways.
+WEB_DIAGRAM_TOOLS = frozenset()
 
 
 def _web_unsupported_note(tool: str) -> str:
-    """Return the visible note that replaces an unsupported diagram block.
+    """Return the visible note that replaces a diagram block on the web route.
 
     :param tool: Fence language of the skipped block, e.g. ``mermaid``.
     :returns: A Markdown blockquote that tells the reader why the diagram is
         missing and where the document renders in full.
     """
     return (
-        f"> **Unsupported diagram: `{tool}`.** The web PDF route renders "
-        "GraphViz diagrams only. Render this document from the command line "
-        "to get its other diagrams."
+        f"> **Unsupported diagram: `{tool}`.** The web PDF route renders no "
+        "diagrams. Render this document from the command line to get it."
     )
 
 
@@ -199,10 +195,8 @@ def embed_diagrams_weasyprint(markdown: str, *, allowed_tools: frozenset[str] | 
     With `allowed_tools`, the render is for untrusted input: a block whose
     fence names a tool outside the set is not rendered. The block becomes a
     visible note in the document, and the skip is logged, so the pad author
-    can see why the diagram is missing. A GraphViz block that names one of
-    the file-loading attributes (:data:`WEB_GRAPHVIZ_FILE_ATTRIBUTES`) is
-    skipped the same way, because ``dot`` would read a file the print-step
-    policy cannot see.
+    can see why the diagram is missing. The web route passes an empty set,
+    so every diagram block becomes a note.
 
     :param markdown: Markdown to process.
     :param allowed_tools: Fence languages this render may run, or None to run
@@ -214,15 +208,11 @@ def embed_diagrams_weasyprint(markdown: str, *, allowed_tools: frozenset[str] | 
 
     def replace(match: re.Match) -> str:
         tool = match.group(1)
-        content = match.group(6)
-        if allowed_tools is not None and (
-            tool not in allowed_tools
-            or (tool == "graphviz" and any(f"{name}=" in content for name in WEB_GRAPHVIZ_FILE_ATTRIBUTES))
-        ):
+        if allowed_tools is not None and tool not in allowed_tools:
             logging.warning("Skipped a %s diagram: not supported on this render route", tool)
             return _web_unsupported_note(tool)
         caption = match.group(3) if match.group(3) else ""
-        url = PRINT_DIAGRAM_RENDERERS[tool](content)
+        url = PRINT_DIAGRAM_RENDERERS[tool](match.group(6))
         return pandoc.diagram_image(caption, url, match.group(5) or "")
 
     return pandoc.diagram_fence_pattern().sub(replace, markdown)
@@ -307,6 +297,19 @@ WEB_METADATA_KEYS = frozenset(
 )
 
 
+def _approved_metadata_file(metadata: dict) -> Path:
+    """Write the approved web metadata to a YAML file for `--metadata-file`.
+
+    :param metadata: The filtered metadata of the web render.
+    :returns: Path of the file. The caller deletes it after the pandoc run.
+    """
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".yaml", prefix="renderknecht-metadata-", encoding="utf-8", delete=False
+    ) as metadata_file:
+        yaml.dump(metadata, metadata_file, default_flow_style=False, indent=2, sort_keys=False)
+        return Path(metadata_file.name)
+
+
 def render_markdown_weasyprint(
     markdown: str,
     *,
@@ -340,9 +343,13 @@ def render_markdown_weasyprint(
     :param raw_html: Whether the document's own HTML fragments pass through.
         The web render sets this to False, because a pad is untrusted input.
     :param metadata_keys: The front-matter keys that reach pandoc, or None to
-        pass everything. The web render passes :data:`WEB_METADATA_KEYS`, so
-        a pad cannot name a file (`bibliography`, `csl`) or carry LaTeX
-        (`header-includes`) through metadata.
+        pass everything. The web render passes :data:`WEB_METADATA_KEYS`.
+        With this policy, the approved metadata travels to pandoc through a
+        metadata file of the renderer's own, the document goes to pandoc
+        without its front matter, and YAML metadata blocks are not parsed
+        out of the document. Pandoc's Markdown reader accepts YAML blocks
+        anywhere in the text, so a pad could otherwise carry metadata in its
+        body that no filter had seen.
     :param allowed_tools: Diagram tools this render may run. The web render
         passes :data:`WEB_DIAGRAM_TOOLS`; see
         :func:`embed_diagrams_weasyprint` for what happens to the rest.
@@ -362,20 +369,36 @@ def render_markdown_weasyprint(
 
     if upload_root is not None:
         markdown = embed_upload_images(markdown, upload_root)
-    markdown, metadata = html.prepare_markdown_html(markdown, allowed_metadata_keys=metadata_keys)
+    metadata_file: Path | None = None
+    if metadata_keys is None:
+        markdown, metadata = html.prepare_markdown_html(markdown)
+    else:
+        markdown, metadata = html.prepare_markdown_html(markdown, allowed_metadata_keys=metadata_keys)
+        # The approved metadata replaces the document's front matter. The
+        # body alone goes to pandoc, and the reader drops yaml_metadata_block
+        # (see determine_pandoc_print_arguments), so no YAML block in the pad
+        # reaches pandoc's metadata either.
+        match = pandoc.FRONT_MATTER.match(markdown)
+        assert match is not None  # prepare_markdown_html guarantees a block
+        markdown = markdown[match.end() :]
+        metadata_file = _approved_metadata_file(metadata)
     markdown = embed_diagrams_weasyprint(markdown, allowed_tools=allowed_tools)
     markdown = pandoc.append_references(markdown, metadata)
 
-    command = determine_pandoc_print_arguments(metadata, raw_html=raw_html)
-    process = pandoc.subprocess.Popen(  # noqa: S603
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    stdout, stderr = process.communicate(input=markdown.encode())
-    if process.returncode != 0:
-        raise subprocess.CalledProcessError(process.returncode, " ".join(command), stdout, stderr)
+    try:
+        command = determine_pandoc_print_arguments(metadata, raw_html=raw_html, metadata_file=metadata_file)
+        process = pandoc.subprocess.Popen(  # noqa: S603
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        stdout, stderr = process.communicate(input=markdown.encode())
+        if process.returncode != 0:
+            raise subprocess.CalledProcessError(process.returncode, " ".join(command), stdout, stderr)
+    finally:
+        if metadata_file is not None:
+            metadata_file.unlink(missing_ok=True)
 
     html_document = stdout.decode("utf-8").replace(
         "/*PRINT-CSS*/",

@@ -178,16 +178,16 @@ input:
   the limit settings.
 - Only the front-matter keys the print path supports reach pandoc: the
   title block, the language, inline citation data, and the `pandoc-options`
-  switches. A pad cannot name a file through `bibliography` or `csl`, or
-  carry LaTeX through `header-includes`.
-- GraphViz is the only diagram tool the web route renders. Mermaid runs
-  Chromium, which fetches any URL that a node label embeds, and PlantUML
-  hands the pad to its server, which follows `!include` directives. Both
-  would turn a pad into a network request that the render policy never
-  sees. An unsupported diagram becomes a visible note in the PDF, and the
-  worker logs the skip. A GraphViz block that names a file (`image`,
-  `shapefile`, `imagepath` or `fontpath`) is skipped the same way. Render
-  documents with such diagrams from the command line.
+  switches. They travel in a metadata file of the renderer's own, and the
+  render does not parse YAML metadata blocks out of the pad, so metadata
+  cannot hide in the document body either. A pad cannot name a file through
+  `bibliography` or `csl`, or carry LaTeX through `header-includes`.
+- No diagram tool runs on this route. The route cannot restrict what the
+  diagram programs read or fetch: GraphViz reads files that the diagram
+  names, Mermaid's Chromium fetches URLs that a node label embeds, and the
+  PlantUML server follows `!include` directives. Every diagram block
+  becomes a visible note in the PDF, and the worker logs the skip. Render
+  documents with diagrams from the command line.
 
 ## HTML export
 
@@ -594,10 +594,9 @@ Set `PDF_BACKEND=weasyprint` for the renderknecht service to render its
 
 A WeasyPrint render for the web route runs in its own worker process with a
 time limit and a memory limit. A pad that renders too long, or that loads
-an asset outside the uploads volume, gets an error response. GraphViz is
-the only diagram tool the route renders; other diagram blocks become a
-note in the PDF. LaTeX stays the default for the route when the variable
-is not set.
+an asset outside the uploads volume, gets an error response. The route
+renders no diagrams; diagram blocks become a note in the PDF. LaTeX stays
+the default for the route when the variable is not set.
 
 ## Advanced: resource overrides
 
@@ -615,8 +614,6 @@ The wrapper exposes the same override mechanism as the container directly:
 | `PDF_BACKEND` | PDF backend: `latex` (default) or `weasyprint`. The `--pdf-backend` flag wins over it. The wrapper passes the host value into the container |
 | `WEASYPRINT_TIMEOUT` | Wall-clock deadline of one WeasyPrint render in the web service, in seconds. The default is `120`. You can use this inside the container only |
 | `WEASYPRINT_MEM_LIMIT` | Memory limit of the WeasyPrint worker process and its subprocesses, in MiB of writable memory (data segment). The default is `1024`. You can use this inside the container only |
-| `WEASYPRINT_DIAGRAM_MEM_LIMIT` | Memory limit of the diagram subprocesses of a WeasyPrint web render, in MiB of writable memory. The default is `4096`. You can use this inside the container only |
-| `MERMAID_MEM_LIMIT_MIB` | Memory limit of the `mmdc` process tree, in MiB of writable memory. Unset by default; the WeasyPrint worker sets it. You can use this inside the container only |
 | `WEASYPRINT_UPLOADS_DIR` | Directory that the WeasyPrint worker treats as the HedgeDoc uploads volume. The default is `/hedgedoc/public/uploads`. You can use this inside the container only |
 
 ```sh

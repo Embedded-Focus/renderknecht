@@ -422,38 +422,37 @@ def test_embed_upload_images_leaves_other_urls_alone(tmp_path: Path) -> None:
 # Diagram tool policy of the web render
 
 
-def test_web_render_skips_unsupported_diagram_tools() -> None:
-    """Mermaid and PlantUML blocks become visible notes on the web route."""
-    markdown = "```mermaid\ngraph TD\n  A-->B\n```\n\ntext\n\n```plantuml\n@startuml\n@enduml\n```"
-    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+def test_web_route_runs_no_diagram_tool() -> None:
+    """The web diagram allowlist is empty until each tool can be isolated.
+
+    GraphViz reads files that the diagram names, and a text guard for its
+    file-loading attributes cannot enforce the policy, because valid DOT can
+    spell one attribute many ways.
+    """
+    assert frozenset() == weasyprint_backend.WEB_DIAGRAM_TOOLS
+
+
+def test_web_render_skips_every_diagram_tool() -> None:
+    """Every diagram block becomes a visible note on the web route."""
+    markdown = (
+        "```graphviz\ndigraph G { a -> b }\n```\n\ntext\n\n"
+        "```mermaid\ngraph TD\n  A-->B\n```\n\ntext\n\n```plantuml\n@startuml\n@enduml\n```"
+    )
+    with (
+        patch("renderknecht.renderers.pandoc.subprocess.run") as run,
+        patch("renderknecht.renderers.pandoc.render_graphviz") as render_graphviz,
+        patch("renderknecht.renderers.pandoc.render_plantuml") as render_plantuml,
+    ):
         result = weasyprint_backend.embed_diagrams_weasyprint(
             markdown, allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS
         )
-    run.assert_not_called(), "no diagram subprocess may start for a skipped tool"
-    assert "Unsupported diagram: `mermaid`" in result
-    assert "Unsupported diagram: `plantuml`" in result
+    run.assert_not_called(), "no diagram subprocess may start on the web route"
+    render_graphviz.assert_not_called()
+    render_plantuml.assert_not_called()
+    for tool in ("graphviz", "mermaid", "plantuml"):
+        assert f"Unsupported diagram: `{tool}`" in result
     assert "graph TD" not in result
-
-
-def test_web_render_skips_graphviz_blocks_that_name_files() -> None:
-    """A GraphViz block that makes dot read a file gets the note too."""
-    markdown = '```graphviz\ndigraph G { a [image="/etc/passwd"]; a -> b }\n```'
-    with patch("renderknecht.renderers.pandoc.render_graphviz") as render:
-        result = weasyprint_backend.embed_diagrams_weasyprint(
-            markdown, allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS
-        )
-    render.assert_not_called()
-    assert "Unsupported diagram: `graphviz`" in result
-
-
-def test_web_render_renders_plain_graphviz_blocks() -> None:
-    """A GraphViz block without file attributes renders on the web route."""
-    with patch("renderknecht.renderers.pandoc.render_graphviz", return_value="<svg>g</svg>") as render:
-        result = weasyprint_backend.embed_diagrams_weasyprint(
-            "```graphviz\ndigraph G { a -> b }\n```", allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS
-        )
-    render.assert_called_once()
-    assert "data:image/svg+xml;base64," in result
+    assert "digraph" not in result
 
 
 def test_cli_render_runs_every_diagram_tool() -> None:
@@ -464,33 +463,6 @@ def test_cli_render_runs_every_diagram_tool() -> None:
         result = weasyprint_backend.embed_diagrams_weasyprint(markdown)
     assert result.startswith("\n!["), "the CLI render embeds the diagram"
     assert "Unsupported diagram" not in result
-
-
-# Memory limit of the diagram subprocesses
-
-
-def test_mmdc_applies_the_configured_memory_limit() -> None:
-    """MERMAID_MEM_LIMIT_MIB reaches the mmdc process as a data-segment limit."""
-    os.environ["MERMAID_MEM_LIMIT_MIB"] = "2048"
-    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
-        run.return_value = MagicMock(returncode=0, stdout=b"", stderr=b"")
-        pandoc._spawn_mmdc(["mmdc"])
-    assert run.call_args.kwargs["preexec_fn"] is not None
-
-
-def test_mmdc_runs_without_a_memory_limit_by_default() -> None:
-    """The CLI render carries no limit unless the environment sets one."""
-    os.environ.pop("MERMAID_MEM_LIMIT_MIB", None)
-    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
-        run.return_value = MagicMock(returncode=0, stdout=b"", stderr=b"")
-        pandoc._spawn_mmdc(["mmdc"])
-    assert "preexec_fn" not in run.call_args.kwargs
-
-
-def test_mmdc_rejects_a_bogus_memory_limit() -> None:
-    os.environ["MERMAID_MEM_LIMIT_MIB"] = "0"
-    with pytest.raises(ValueError):
-        pandoc._spawn_mmdc(["mmdc"])
 
 
 # Real renders of the web policy paths (no mocks of the rendering path)

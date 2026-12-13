@@ -128,20 +128,10 @@ def test_worker_memory_limit_bounds_writable_memory() -> None:
     setrlimit.assert_called_once_with(resource.RLIMIT_DATA, (limit, resource.RLIM_INFINITY))
 
 
-def test_worker_exports_the_diagram_memory_limit() -> None:
-    """The Mermaid subprocesses get their own, higher limit to read."""
-    os.environ.pop("WEASYPRINT_DIAGRAM_MEM_LIMIT", None)
-    weasyprint_worker.apply_diagram_memory_limit()
-    assert os.environ["MERMAID_MEM_LIMIT_MIB"] == str(weasyprint_worker.DEFAULT_DIAGRAM_MEM_LIMIT_MIB)
-    os.environ["WEASYPRINT_DIAGRAM_MEM_LIMIT"] = "2048"
-    weasyprint_worker.apply_diagram_memory_limit()
-    assert os.environ["MERMAID_MEM_LIMIT_MIB"] == "2048"
-
-
-def test_worker_rejects_bogus_diagram_memory_limit() -> None:
-    os.environ["WEASYPRINT_DIAGRAM_MEM_LIMIT"] = "-1"
-    with pytest.raises(ValueError):
-        weasyprint_worker.apply_diagram_memory_limit()
+def test_worker_has_no_diagram_memory_limit_configuration() -> None:
+    """No caller arms a diagram limit, because no diagram tool runs here."""
+    assert not hasattr(weasyprint_worker, "apply_diagram_memory_limit")
+    assert not hasattr(weasyprint_worker, "DIAGRAM_MEM_LIMIT_ENV")
 
 
 def test_worker_allowed_roots_follow_the_upload_mount(tmp_path: Path) -> None:
@@ -192,17 +182,33 @@ def test_worker_reports_failure_on_stderr_with_nonzero_exit() -> None:
 
 
 def test_web_render_restricts_pandoc_inputs() -> None:
-    """The pad cannot inject HTML or point at a container file."""
+    """The pad cannot inject HTML or carry metadata through its own text.
+
+    Pandoc's Markdown reader accepts YAML metadata blocks anywhere in the
+    document, so the approved metadata travels in a file of the renderer's
+    own, the document goes to pandoc without its front matter, and the
+    reader disables yaml_metadata_block.
+    """
     os.environ["PREAMBLE_YAML"] = "/dev/null"
     markdown = (
         "---\ntitle: T\nbibliography: /etc/passwd\ncsl: /etc/passwd\n---\n"
-        "# One\n\n<script>alert(1)</script>\n"
+        "# One\n\n---\nbibliography: /etc/passwd\n---\n\n<script>alert(1)</script>\n"
     )
     popen = MagicMock(returncode=0)
     popen.communicate.return_value = (b"<html>ok</html>", b"")
+    captured: dict[str, str] = {}
+
+    def record_metadata_file(command: list[str], **kwargs: object) -> MagicMock:
+        path = Path(command[command.index("--metadata-file") + 1])
+        captured["metadata"] = path.read_text()
+        captured["path"] = str(path)
+        return popen
 
     with (
-        patch("renderknecht.renderers.pandoc.subprocess.Popen", return_value=popen) as pandoc_popen,
+        patch(
+            "renderknecht.renderers.pandoc.subprocess.Popen",
+            side_effect=record_metadata_file,
+        ) as pandoc_popen,
         patch("renderknecht.renderers.pandoc.subprocess.run"),
         patch.object(weasyprint_backend, "_load_weasyprint", return_value=MagicMock()),
         patch.object(weasyprint_backend, "make_url_fetcher", return_value=lambda url: {}),
@@ -216,9 +222,17 @@ def test_web_render_restricts_pandoc_inputs() -> None:
         )
     command = pandoc_popen.call_args[0][0]
     input_markdown = popen.communicate.call_args.kwargs["input"].decode()
+    dialect = command[command.index("-f") + 1]
     assert any("-raw_html" in part for part in command), "raw document HTML must be off for the web render"
-    assert "bibliography:" not in input_markdown
-    assert "csl:" not in input_markdown
+    assert "-yaml_metadata_block" in dialect, "pandoc must not parse YAML blocks out of the pad"
+    assert not input_markdown.startswith("---"), "the document front matter must not reach pandoc"
+    assert "title: T" not in input_markdown
+    assert input_markdown.lstrip().startswith("# One")
+    assert "---\nbibliography: /etc/passwd\n---" in input_markdown, "a body block stays body text"
+    assert "bibliography" not in captured["metadata"]
+    assert "csl" not in captured["metadata"]
+    assert "title: T" in captured["metadata"], "approved metadata travels in the file"
+    assert not Path(captured["path"]).exists(), "the metadata file is removed after the render"
 
 
 # Web route
