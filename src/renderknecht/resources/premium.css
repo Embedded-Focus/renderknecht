@@ -273,22 +273,20 @@
 
 /* ---------- Signature block -------------------------------------------------- */
 
-/* One party per column: the party's data lines, then the two fields of the
- * reference layouts. Each field draws its own rule with the caption under
- * it; the date field is narrow, the signature field wider (left-weighted),
- * like the single-party layout of the reference. In the two-party layout
- * every party gets the same pair of fields. */
+/* One party per column: the two fields of the reference layouts first, the
+ * party's data lines (name, role, company) below the signature field, like
+ * the reference prints them. Each field draws its own rule with the caption
+ * under it; the date field is narrow, the signature field wider
+ * (left-weighted), like the single-party layout of the reference. */
 .signature {
   display: flex;
   gap: 12mm;
   margin: 1.4em 0 0.6em 0;
 }
 .signature-party { flex: 1; }
-.signature-party > p { margin: 0 0 1pt 0; }
 .signature-fields {
   display: flex;
   gap: 8mm;
-  margin-top: 10mm;
 }
 .signature-date { flex: 1; }
 .signature-sign { flex: 2; }
@@ -310,6 +308,29 @@
 }
 .signature-date::after { content: "Datum, Ort"; }
 .signature-sign::after { content: "Unterschrift"; }
+
+/* The data row mirrors the field row above it: same flex ratios and the
+ * same gap, so the spacer column holds the data lines under the signature
+ * field and the name starts at the left edge of that field's caption. The
+ * two rows must keep their ratios in sync. */
+.signature-details {
+  display: flex;
+  gap: 8mm;
+  margin-top: 2pt;
+}
+.signature-spacer { flex: 1; }
+.signature-data { flex: 2; }
+.signature-data p {
+  margin: 0;
+  font-size: 8.5pt;
+  line-height: 1.5;
+  color: #7c7b6f;
+}
+.signature-data p:first-child {
+  font-size: 9.5pt;
+  font-weight: 600;
+  color: #242424;
+}
 
 /* ---------- Cover bottom ------------------------------------------------------ */
 
@@ -335,9 +356,18 @@
 .pagebreak { break-after: page; }
 .pagebreak + .pagebreak { break-after: auto; }
 
-/* The landscape section prints on named landscape pages; the next block
- * returns to the portrait page automatically. The footer boxes of the
- * named page match the portrait footer. */
+/* The landscape section prints on named landscape pages. WeasyPrint keeps
+ * a named page running for the following content, which carries no page
+ * name of its own, so the portrait text would continue on the landscape
+ * page. The forced break after the section starts the next page from the
+ * following content, and that page is a portrait page again. At the end of
+ * a document the break is ignored, so no trailing empty page appears. */
+.landscape {
+  page: landscape;
+  break-after: page;
+}
+
+/* The footer boxes of the named landscape page match the portrait footer. */
 @page landscape {
   size: A4 landscape;
   margin: 20mm 18mm 20mm 18mm;
@@ -366,7 +396,6 @@
     padding-top: 5pt;
   }
 }
-.landscape { page: landscape; }
 
 /* ---------- Task boxes --------------------------------------------------------- */
 

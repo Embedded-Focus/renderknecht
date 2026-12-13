@@ -97,7 +97,9 @@ Anforderungsanalyse, Datenmodell und Konfigurationslogik. Die linke Spalte
 trägt den ersten thematischen Block mit ausreichend Text, damit der
 Spaltensatz über mehrere Zeilen sichtbar wird und die Silbentrennung
 greift.
+
 ///
+
 **Prototyp**
 
 Klickbarer Dummy mit Mock-Daten, abnahmefähig. Die rechte Spalte ergänzt
@@ -111,7 +113,9 @@ Spaltensatz über mehrere Zeilen sichtbar bleibt.
 | Kunde GmbH
 | Musterstraße 1
 | 1010 Wien
+
 ///
+
 **Auftragnehmer**
 
 | Neue Ufer Consulting GmbH
@@ -183,7 +187,9 @@ freibleibend, gültig 30 Tage ab Ausstellungsdatum. Stand: Dezember 2026.
 Für dieses Mandat stellen wir Dr. Max Beispiel-Muster zur Verfügung. Er
 ist Interimsmanager mit Schwerpunkt Finance und Controlling und baut in
 seinen Mandaten Controlling-Bereiche auf.
+
 ///
+
 ![](assets/renderknecht_logo.png)
 
 **Dr. Max Beispiel-Muster**
@@ -198,6 +204,36 @@ Im Mandat: Konzept und Steuerung
 Certified Interim Manager mit Schwerpunkt Mittelstand.
 :::
 
+Die Team-Variante `kandidat-team` setzt mehrere Profilkarten nebeneinander;
+bei drei Karten umbricht die dritte in eine zweite Reihe.
+
+::: kandidat-team
+Für ein durchgängiges Team stellt dieselbe Besetzung beide Rollen
+nebeneinander dar. Jede Karte trägt Foto, Name, Rolle und Eckdaten.
+
+///
+
+![](assets/renderknecht_logo.png)
+
+**Dr. Max Beispiel-Muster**
+
+Interimsmanager Finance und Controlling
+
+- Erfahrung | über zehn Jahre Controlling
+- Systeme | BMD, Power BI, SAP
+
+///
+
+![](assets/renderknecht_logo.png)
+
+**Mag. Anna Muster**
+
+Managerin Monatsabschluss und Datenbasis
+
+- Erfahrung | 15 Jahre Rechnungswesen und Controlling
+- Systeme | SAP, DATEV, LucaNet
+:::
+
 ::: signature
 | Robert Kautzky | Dr. Anna-Marie Gegenbeispiel-Musterfrau |
 |---|---|
@@ -206,7 +242,8 @@ Certified Interim Manager mit Schwerpunkt Mittelstand.
 :::
 
 Der zweispaltige Block oben zeichnet zwei Parteien; jede Partei erhält ihr
-eigenes Datum-/Ort-Feld und ihr Unterschriftsfeld. Der einspaltige Block
+eigenes Datum-/Ort-Feld und ihr Unterschriftsfeld, und die Zeilen mit Name,
+Rolle und Firma stehen unter der Unterschriftslinie. Der einspaltige Block
 darunter ist das Layout eines Angebots: ein schmales Datum-/Ort-Feld und
 ein breiteres Unterschriftsfeld liegen nebeneinander, linksgewichtet.
 
@@ -234,7 +271,9 @@ Er steht auf einer Seite mit freiem Fuß, typischerweise auf dem Deckblatt.
 
 | Kunde GmbH
 | zH Frau Maxima Muster
+
 ///
+
 **Erstellt von**
 
 | Neue Ufer Consulting GmbH
@@ -254,6 +293,18 @@ Alle Inhalte unterliegen der geschlossenen Vertraulichkeitsvereinbarung.
 Der Seitenumbruch-Marker steht über dieser Überschrift: Der Abschnitt
 beginnt daher auf einer eigenen Seite.
 
+```mermaid
+flowchart LR
+  A["Angebot"] --> B["Kalkulation"]
+  B --> C{"Freigabe"}
+  C -->|Ja| D["Umsetzung"]
+  C -->|Nein| B
+```
+
+Das Diagramm läuft im Hochformat. Auch ohne Bildunterschrift bleibt es auf
+die Breite des Satzspiegels skaliert, sodass der ganze Fluss mit allen
+Beschriftungen sichtbar bleibt.
+
 <!-- landscape -->
 
 | Monat | Umsatz Plan | Umsatz Ist | Abweichung | Kommentar |
@@ -265,15 +316,57 @@ beginnt daher auf einer eigenen Seite.
 | Mai | 140.000 | 139.400 | -0,4 % | Saisoneffekt im Handel |
 | Juni | 145.000 | 151.900 | +4,8 % | Abschluss der ersten Phase |
 
-Der Hochformat-Satzspiegel kehrt direkt nach der Quertafel zurück.
+Der Hochformat-Satzspiegel kehrt direkt nach der Quertafel zurück: Der
+einzelne Marker setzt nur den Block, der auf ihn folgt, auf eigene
+Querseiten; der Text danach läuft wieder im Hochformat.
 
-```mermaid
-flowchart LR
-  A["Angebot"] --> B["Kalkulation"]
-  B --> C{"Freigabe"}
-  C -->|Ja| D["Umsetzung"]
-  C -->|Nein| B
-```
+Die Diagramme des Dokuments tragen über den Front-Matter-Schlüssel
+`mermaid-brand: true` die Palette des Drucks: Tinte, Coral und die blasse
+Tönung, mit Raleway als Schrift der Beschriftungen. Der Schlüssel gehört
+zum WeasyPrint-Druckpfad; LaTeX und der HTML-Export ignorieren ihn und
+nutzen ihre eigenen Diagramm-Looks.
+
+Das Paar `<!-- landscape-start -->` und `<!-- landscape-end -->` stellt
+einen ganzen Abschnitt quer, Überschriften eingeschlossen. Der
+Registerauszug unten trägt mehr Zeilen, als auf eine Querseite passen. Er
+zeigt darum, dass der Querformatsatz über mehrere Seiten hält und dass der
+Hochformat-Satzspiegel erst nach dem Abschlussmarker zurückkehrt.
+
+<!-- landscape-start -->
+
+| Position | Vorgang | Kunde | Volumen | Stand | Zuständig |
+|---|---|---|---|---|---|
+| 1 | Freigabe Budget | Kunde GmbH | 8.000 € | offen | M. Keller |
+| 2 | Kickoff terminieren | Kunde GmbH | — | offen | M. Keller |
+| 3 | Datenmodell abstimmen | Kunde GmbH | 3.200 € | in Arbeit | M. Keller |
+| 4 | Schnittstellen inventarisieren | Handel AG | 1.400 € | offen | T. Bogner |
+| 5 | Rollenkonzept entwerfen | Handel AG | 2.100 € | in Arbeit | T. Bogner |
+| 6 | Berechtigungen reviewen | Handel AG | 900 € | offen | T. Bogner |
+| 7 | Prototyp bauen | Kunde GmbH | 4.000 € | geplant | M. Keller |
+| 8 | Mock-Daten laden | Kunde GmbH | 600 € | geplant | M. Keller |
+| 9 | Usability-Test vorbereiten | Pilot Süd | 1.200 € | offen | S. Roth |
+| 10 | Pilotkunden rekrutieren | Pilot Süd | 700 € | offen | S. Roth |
+| 11 | Reporting entwerfen | Kunde GmbH | 2.800 € | in Arbeit | M. Keller |
+| 12 | KPI-Definitionen festlegen | Kunde GmbH | 500 € | fertig | M. Keller |
+| 13 | Datenmigration planen | Handel AG | 3.600 € | offen | T. Bogner |
+| 14 | Testfälle schreiben | Handel AG | 1.900 € | geplant | T. Bogner |
+| 15 | Abnahmekriterien vereinbaren | Kunde GmbH | 400 € | offen | M. Keller |
+| 16 | Schulung konzipieren | Pilot Süd | 1.100 € | offen | S. Roth |
+| 17 | Handbuch entwerfen | Pilot Süd | 800 € | geplant | S. Roth |
+| 18 | Support-Prozess definieren | Kunde GmbH | 650 € | offen | T. Bogner |
+| 19 | Monitoring aufsetzen | Handel AG | 1.300 € | offen | T. Bogner |
+| 20 | Sicherheit reviewen | Handel AG | 2.200 € | geplant | T. Bogner |
+| 21 | Performance messen | Kunde GmbH | 950 € | offen | M. Keller |
+| 22 | Dokumentation abschließen | Kunde GmbH | 550 € | offen | S. Roth |
+| 23 | Go-live koordinieren | Kunde GmbH | 1.500 € | geplant | M. Keller |
+| 24 | Hypercare vereinbaren | Pilot Süd | 700 € | offen | S. Roth |
+| 25 | Lessons learned sammeln | Kunde GmbH | 300 € | offen | M. Keller |
+| 26 | Abrechnung vorbereiten | Kunde GmbH | 450 € | offen | M. Keller |
+
+<!-- landscape-end -->
+
+Der Hochformat-Satzspiegel kehrt auch nach einem Querformat-Abschnitt
+zurück, der über mehrere Querseiten läuft.
 
 ---
 

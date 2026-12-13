@@ -43,7 +43,7 @@
 --
 --   ::: signature          table, one column per party, one row per line:
 --   | Name | Name 2 |      name, role, company; each column prints with a
---   | Rolle | Rolle 2 |    signature line and a caption below it
+--   | Rolle | Rolle 2 |    signature line and the data lines below it
 --   | Firma | Firma 2 |
 --   :::
 --
@@ -249,12 +249,27 @@ local function signature_fields_div()
   )
 end
 
--- signature: one party div per table column. The rows of a column are the
--- party's lines above the fields; empty cells keep the line positions.
--- Each party gets the two fields of the reference layouts: a narrow
--- "Datum, Ort" field and a wider "Unterschrift" field, side by side and
--- left-weighted. The renderer generates the fields, so the table carries
--- only the data lines (name, role, company, prefill text).
+-- The data lines of one party as paragraphs: name, role, company. Table
+-- cells carry their lines as Plain blocks, which the HTML writer prints as
+-- bare text and glues together; Para blocks print as one <p> per line.
+local function signature_data_div(blocks)
+  local paras = pandoc.List()
+  for _, block in ipairs(blocks) do
+    if block.t == "Plain" then
+      paras:insert(pandoc.Para(block.content))
+    else
+      paras:insert(block)
+    end
+  end
+  return pandoc.Div(paras, pandoc.Attr("", {"signature-data"}, {}))
+end
+
+-- signature: one party div per table column. Each party prints the two
+-- fields first (a narrow "Datum, Ort" field and a wider "Unterschrift"
+-- field, side by side and left-weighted) and the party's data lines below
+-- the signature field, like the reference layouts. The renderer generates
+-- the fields, so the table carries only the data lines (name, role,
+-- company, prefill text).
 local function signature_children(el)
   local columns = pandoc.List() -- one list of block lists per party
   local rows = pandoc.List()
@@ -275,7 +290,8 @@ local function signature_children(el)
     for i, cell in ipairs(row.cells) do
       if columns[i] == nil then columns[i] = pandoc.List() end
       -- A cell holds the blocks of one table cell; each block is one line
-      -- of the party block. Empty cells contribute nothing.
+      -- of the party block. Empty cells contribute nothing, so the line
+      -- positions across the parties stay aligned.
       for _, block in ipairs(cell.content) do
         columns[i]:insert(block)
       end
@@ -283,8 +299,15 @@ local function signature_children(el)
   end
   local divs = pandoc.List()
   for _, blocks in ipairs(columns) do
-    blocks:insert(signature_fields_div())
-    divs:insert(pandoc.Div(blocks, pandoc.Attr("", {"signature-party"}, {})))
+    -- Pandoc sizes a pipe table by its separator line, so a one-column
+    -- table written with a two-segment separator carries an empty second
+    -- column. A column without data lines is that artifact, not a party.
+    if #blocks > 0 then
+      local party = pandoc.List()
+      party:insert(signature_fields_div())
+      party:insert(signature_data_div(blocks))
+      divs:insert(pandoc.Div(party, pandoc.Attr("", {"signature-party"}, {})))
+    end
   end
   return divs
 end

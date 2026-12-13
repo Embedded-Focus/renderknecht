@@ -253,6 +253,13 @@ figure { margin: 1em 0; text-align: center; break-inside: avoid; }
 figure img { max-width: 100%; max-height: 240mm; }
 figcaption { font-size: 8.5pt; color: #7c7b6f; margin-top: 4pt; }
 
+/* Uncaptained images, diagram images included: a diagram wider than the
+ * type area would run past the page edge and lose content. The image
+ * scales down to the type area and keeps its aspect ratio. The profile
+ * cards of premium.css size their photos explicitly; that rule wins over
+ * this one. */
+.markdown-body img { max-width: 100%; height: auto; }
+
 /* ---------- Blockquotes and rules ---------------------------------------- */
 
 /* Coral bar on the left and a pale tint behind the quote, like the reference

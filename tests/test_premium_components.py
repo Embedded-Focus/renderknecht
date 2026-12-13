@@ -121,6 +121,51 @@ def test_signature_reads_one_party_per_table_column() -> None:
     assert html.index("Ada") < html.index("CTO")
 
 
+def test_signature_single_party_table_creates_exactly_one_signer() -> None:
+    """A one-party table creates one signer, not a second empty one.
+
+    Pandoc sizes a pipe table by its separator line, so a one-party table
+    written with a two-segment separator (`|---|---|`) carries an empty
+    second column. That artifact must not become a second, empty party.
+    """
+    markdown = "::: signature\n| Ada |\n|---|---|\n| CTO |\n:::\n"
+    html = _run_filter(markdown)
+    assert html.count('<div class="signature-party">') == 1
+    assert "Ada" in html
+
+
+def test_signature_party_prints_fields_before_the_data_lines() -> None:
+    """Each party draws the fields first and the data lines below them.
+
+    The reference prints the name, role, and company under the signature
+    line, and every signer keeps a date/place field and a signature field.
+    """
+    markdown = "::: signature\n| Ada |\n|---|\n| CTO |\n| Earth Corp |\n:::\n"
+    html = _run_filter(markdown)
+    assert html.count('<div class="signature-date">') == 1
+    assert html.count('<div class="signature-sign">') == 1
+    fields_idx = html.index('<div class="signature-fields">')
+    data_idx = html.index('<div class="signature-data">')
+    # The data block opens after the fields block closes, so the name
+    # prints below the signature line.
+    fields_close_idx = html.index("</div>\n</div>", fields_idx)
+    assert fields_idx < fields_close_idx < data_idx
+    # The data lines come out as separate paragraphs, one per table row.
+    assert "<p>CTO</p>" in html
+    assert "<p>Earth Corp</p>" in html
+
+
+def test_signature_empty_cells_keep_the_line_positions() -> None:
+    """Empty cells keep the line positions, but carry no data lines."""
+    markdown = "::: signature\n| Ada | Bob |\n|---|---|\n| CTO | |\n| Earth Corp | |\n:::\n"
+    html = _run_filter(markdown)
+    assert html.count('<div class="signature-party">') == 2
+    # The empty column's data block has no paragraphs: it holds no line of
+    # its own, and an empty cell must not print a stray party name.
+    empty_party = html.split('<div class="signature-party">')[2]
+    assert "<p>" not in empty_party.split("</div>\n</div>")[0]
+
+
 def test_signature_gives_every_party_date_and_signature_fields() -> None:
     """Every party carries the narrow date field and the wider signature field.
 
@@ -187,6 +232,14 @@ def test_nested_cover_bottom_keeps_inner_columns() -> None:
     assert '<div class="fineprint">' in html
 
 
+def test_profile_team_splits_into_side_by_side_cards() -> None:
+    """A kandidat-team block wraps every card in a profile div."""
+    markdown = "::: kandidat-team\nIntro\n\n///\n\n**Ada**\n\nCTO\n\n///\n\n**Bob**\n\nCEO\n:::\n"
+    html = _run_filter(markdown)
+    assert html.count('<div class="profile">') == 2
+    assert "///" not in html
+
+
 def test_pagebreak_marker_becomes_a_pagebreak_div() -> None:
     """The comment marker turns into the div that print.css breaks on."""
     html = _run_filter("a\n\n<!-- pagebreak -->\n\nb\n")
@@ -202,6 +255,18 @@ def test_landscape_marker_wraps_the_next_block() -> None:
     # after the div closes.
     assert html.index("<table") > html.index('<div class="landscape">')
     assert html.index("<p>b</p>") > html.index("</table>")
+
+
+def test_stylesheet_drops_the_landscape_page_after_the_section() -> None:
+    """The landscape rules force the page break that returns to portrait.
+
+    WeasyPrint keeps a named page running for the content after the
+    section, so the portrait text would continue on landscape pages
+    without the forced break.
+    """
+    css_text = _STYLESHEET.read_text()
+    landscape_rule = css_text.split(".landscape {")[1].split("}")[0]
+    assert "break-after: page" in landscape_rule
 
 
 def test_landscape_pair_wraps_every_block_between() -> None:
@@ -251,3 +316,16 @@ def test_render_markdown_weasyprint_renders_premium_components(tmp_path: Path) -
     os.environ["PREAMBLE_YAML"] = "/dev/null"
     pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
     assert pdf.startswith(b"%PDF")
+
+
+def test_print_stylesheet_bounds_every_image_to_the_type_area() -> None:
+    """Uncaptained images scale to the type area like figure images do.
+
+    A diagram image wider than the type area ran past the page edge and
+    lost content; the rule must keep its height scaling, so the image
+    keeps its aspect ratio.
+    """
+    css_text = (_ROOT / "src" / "renderknecht" / "resources" / "print.css").read_text()
+    rule = css_text.split(".markdown-body img {")[1].split("}")[0]
+    assert "max-width: 100%" in rule
+    assert "height: auto" in rule

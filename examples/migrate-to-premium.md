@@ -110,7 +110,9 @@ Inhalt rechts
 
 renderknecht supports the same fence, but the separator must stand alone
 as a paragraph: keep a blank line before and after the `///` line. A
-thematic break (`---`) means the same thing:
+separator that glues to the next line makes pandoc parse the columns as
+one flow, so the columns stack and the separator prints as literal `///`.
+A thematic break (`---`) means the same thing:
 
 ```markdown
 ::: columns
@@ -127,8 +129,9 @@ Inhalt rechts
 ```
 
 The `columns-outer` variant works the same way and right-aligns the last
-column. Write address lines as a line block (one `|` per line), so each
-address line keeps its own row:
+column; the `///` separator also needs its blank lines there. Write address
+lines as a line block (one `|` per line), so each address line keeps its
+own row:
 
 ```markdown
 ::: columns-outer
@@ -230,11 +233,15 @@ The reference tool marks a signature table with an HTML comment:
 ```
 
 renderknecht uses a `signature` fenced div around the table. One column is
-one party and one row is one data line above the fields. The renderer
+one party and one row is one data line. A column that pandoc creates as an
+empty artifact is not a party: a one-party table writes one separator
+segment (`|---|`), a two-party table two (`|---|---|`). The renderer
 generates the two fields of the reference layouts for every party: a
 narrow "Datum, Ort" field and a wider "Unterschrift" field, side by side
-and left-weighted. Leave the label rows and the empty gap rows out; the
-table carries only the data lines (name, role, company, prefill text):
+and left-weighted. The data lines (name, role, company, prefill text)
+print below the signature field, one line per row, like the reference
+shows them. Leave the label rows and the empty gap rows out; the table
+carries only the data lines:
 
 ```markdown
 ::: signature
@@ -245,9 +252,19 @@ table carries only the data lines (name, role, company, prefill text):
 :::
 ```
 
-A one-column table is the single-party layout of an offer: one signer over
-a narrow date/place field and a wider signature field. A two-column table
-gives both parties the same pair of fields.
+A one-column table is the single-party layout of an offer; write its
+separator with one segment:
+
+```markdown
+::: signature
+| Dr. Anna Muster |
+|---|
+| Vorstand |
+| Kunde AG |
+:::
+```
+
+A two-column table gives both parties the same pair of fields.
 
 ## Page breaks and landscape sections
 
@@ -274,9 +291,12 @@ Text on a new page.
 
 The single `<!-- landscape -->` marker puts the next block (typically a
 table) on landscape pages. The `landscape-start` / `landscape-end` pair
-wraps a whole section, headings included. Portrait layout resumes after
-the section. An `orientation: landscape` front-matter key for the whole
-document is not supported; wrap the sections that need it instead.
+wraps a whole section, headings included. After either form, the portrait
+layout resumes on the page after the landscape content: a landscape
+section forces the following content onto a new page, because WeasyPrint
+would otherwise keep printing on the named landscape page. An
+`orientation: landscape` front-matter key for the whole document is not
+supported; wrap the sections that need it instead.
 
 Adjacent `<!-- pagebreak -->` markers do not create blank pages: an empty
 break collapses into the next one.
@@ -316,7 +336,7 @@ The web render uses the same components, with three differences:
 | `::: sidebar` | `::: sidebar` | CLI + web |
 | `::: kandidat` / `::: kandidat-team` | same, with blank lines inside cards | CLI + web |
 | `::: cover-bottom` | `::: cover-bottom`, no extra pagebreak | CLI + web |
-| `<!-- signature -->` + table | `::: signature` + table without gap rows | CLI + web |
+| `<!-- signature -->` + table without gap rows | `::: signature` + data lines only, one separator segment per party | CLI + web |
 | `<!-- pagebreak -->` | `<!-- pagebreak -->` | CLI only |
 | `<!-- landscape -->` | `<!-- landscape -->` before the block | CLI only |
 | `<!-- landscape-start/end -->` | same pair | CLI only |
