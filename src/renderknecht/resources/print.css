@@ -1,119 +1,290 @@
 /* Print stylesheet for the WeasyPrint PDF backend.
  *
+ * The look follows premium-reference.pdf, an 18-page A4 sample produced
+ * with WeasyPrint 70.0. The visual targets from that sample:
+ *
+ * - A4 with 24 mm side margins, ink #242424, coral accent #ff6f64, muted
+ *   olive #7c7b6f, pale tint #fffaf8.
+ * - A spacious opening page: the date at the upper right, then title,
+ *   subtitle and author.
+ * - Short coral rules above H1 headings; muted H3 and H4; table headers in
+ *   light uppercase; pale zebra rows; thin horizontal rules; close-set
+ *   captions; a coral bar on blockquotes; pale code panels.
+ * - A footer with a small muted running title at the left and a page count
+ *   at the right. The running title carries the title text alone, so author
+ *   and date stay out of it.
+ *
+ * Raleway serves the body and headings when the environment provides it.
+ * Both container images install it (see Dockerfile.renderknecht); a render
+ * outside an image falls back to Liberation Sans through the font stack
+ * below. The font is not named in an @font-face rule on purpose: the
+ * variable font ships one file per style, and the font stack lets Pango
+ * pick the weight instance of the installed family.
+ *
  * WeasyPrint reads this stylesheet with its own CSS engine. It supports the
  * CSS paged media module, so the page rules below control the paper, the
- * margins, the page numbers and the running header. It renders SVG with its
- * own renderer, which drops the text inside <foreignObject> elements; that
- * is why the Mermaid diagrams of this backend reach the document as PNG
- * images and the GraphViz and PlantUML diagrams as SVG. */
+ * margins, the page counters, the margin boxes and the named strings. It
+ * renders SVG with its own renderer, which drops the text inside
+ * <foreignObject> elements; that is why the Mermaid diagrams of this
+ * backend reach the document as PNG images and the GraphViz and PlantUML
+ * diagrams as SVG.
+ *
+ * The colors of the pandoc token classes (kw, cf, st, ...) do not live
+ * here: pandoc inlines its own highlighting CSS through the
+ * $highlighting-css$ variable of the template, and the renderer appends the
+ * repository's syntax-light.css after this file, which re-colors every
+ * token class with the GitHub light palette of the HTML export. */
+
+/* ---------- Page -------------------------------------------------------- */
 
 @page {
   size: A4;
-  margin: 20mm 18mm 18mm 18mm;
-  @top-center {
-    content: string(doctitle);
-    font-size: 8pt;
-    color: #666666;
+  /* 24 mm at the sides like the reference; the bottom margin carries the
+   * footer, so it is a bit deeper than the top margin. */
+  margin: 18mm 24mm 20mm 24mm;
+  @bottom-left {
+    content: string(runningtitle);
+    font-family: "Raleway", "Liberation Sans", "DejaVu Sans", sans-serif;
+    font-size: 7pt;
+    letter-spacing: 0.04em;
+    color: #7c7b6f;
+    vertical-align: top;
+    border-top: 0.5pt solid #d4d2ce;
+    padding-top: 5pt;
   }
   @bottom-center {
+    /* The empty center box carries the left half of the footer rule. */
+    content: "";
+    border-top: 0.5pt solid #d4d2ce;
+  }
+  @bottom-right {
     content: counter(page) " / " counter(pages);
-    font-size: 9pt;
-    color: #444444;
+    font-family: "Raleway", "Liberation Sans", "DejaVu Sans", sans-serif;
+    font-size: 7pt;
+    letter-spacing: 0.04em;
+    color: #7c7b6f;
+    vertical-align: top;
+    border-top: 0.5pt solid #d4d2ce;
+    padding-top: 5pt;
   }
 }
-@page :first {
-  @top-center { content: none; }
-}
+
+/* ---------- Base type --------------------------------------------------- */
 
 html {
-  font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
+  font-family: "Raleway", "Liberation Sans", "DejaVu Sans", sans-serif;
   font-size: 10.5pt;
-  line-height: 1.45;
-  color: #1a1a1a;
+  line-height: 1.55;
+  color: #242424;
 }
 
 body { margin: 0; }
 
-/* Title block */
+/* ---------- Title block ------------------------------------------------- */
+
 header.title-block {
-  string-set: doctitle content();
-  border-bottom: 2pt solid #395c6b;
-  margin-bottom: 1.5em;
+  /* The absolute date needs a positioning context. Padding, not a margin on
+   * the title, keeps the date at the top of the block: a top margin would
+   * collapse through the header and drag the date down into the title. */
+  position: relative;
+  padding-top: 16pt;
+  margin-bottom: 2.2em;
 }
-header.title-block h1.title { font-size: 22pt; margin: 0 0 4pt 0; }
-header.title-block p.subtitle { font-size: 13pt; color: #444444; margin: 0 0 8pt 0; }
-header.title-block p.author,
-header.title-block p.date { font-size: 10.5pt; margin: 2pt 0; color: #333333; }
+
+/* The named string for the running footer title. The header element would
+ * carry author and date in the string; the title heading holds the title
+ * text alone. */
+header.title-block h1.title {
+  string-set: runningtitle content();
+}
+
+/* The date sits above the title at the upper right, like in the reference.
+ * Pandoc prints it after the subtitle in the markup; the absolute position
+ * moves it up without touching the markup. */
+header.title-block p.date {
+  position: absolute;
+  top: 0;
+  right: 0;
+  font-size: 7pt;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #242424;
+  margin: 0;
+}
+
+header.title-block h1.title {
+  font-size: 27.5pt;
+  line-height: 1.18;
+  font-weight: 600;
+  margin: 0 0 14pt 0;
+}
+header.title-block p.subtitle {
+  font-size: 12pt;
+  font-weight: 400;
+  color: #242424;
+  margin: 0 0 10pt 0;
+}
+header.title-block p.author {
+  font-size: 10.5pt;
+  color: #7c7b6f;
+  margin: 2pt 0;
+}
+
+/* ---------- Headings ---------------------------------------------------- */
 
 /* Headings never separate from the text that follows them. */
-h1, h2, h3, h4, h5, h6 { break-after: avoid; break-inside: avoid; }
-h1 { font-size: 16pt; margin: 1.2em 0 0.4em 0; }
-h2 { font-size: 13pt; margin: 1.1em 0 0.3em 0; }
-h3 { font-size: 11.5pt; margin: 1em 0 0.3em 0; }
-h4, h5, h6 { font-size: 10.5pt; margin: 1em 0 0.3em 0; }
+h1, h2, h3, h4, h5, h6 {
+  break-after: avoid;
+  break-inside: avoid;
+}
 
-/* Table of contents with page references. The entry links are the anchors
- * pandoc generates; the ::after rule reads the page number of the target
- * heading from the layout. */
+/* Short coral rule above every major heading. The rule is a pseudo-element
+ * because a border would span the full column; the reference shows a short
+ * one. The document title keeps no rule. */
+h1:not(.title)::before {
+  content: "";
+  display: block;
+  width: 9mm;
+  height: 1.6pt;
+  background: #ff6f64;
+  margin-bottom: 6pt;
+}
+
+h1:not(.title) {
+  font-size: 17pt;
+  font-weight: 600;
+  margin: 1.6em 0 0.5em 0;
+}
+h2 {
+  font-size: 13.5pt;
+  font-weight: 600;
+  margin: 1.5em 0 0.4em 0;
+  color: #242424;
+}
+h3 {
+  font-size: 11.5pt;
+  font-weight: 600;
+  margin: 1.2em 0 0.3em 0;
+  color: #7c7b6f;
+}
+h4, h5, h6 {
+  font-size: 10.5pt;
+  font-weight: 600;
+  margin: 1em 0 0.3em 0;
+  color: #7c7b6f;
+}
+
+/* ---------- Table of contents ------------------------------------------- */
+
+/* With page references. The entry links are the anchors pandoc generates;
+ * the ::after rule reads the page number of the target heading from the
+ * layout. */
 nav#TOC { break-after: page; }
 nav#TOC ul { list-style: none; padding-left: 1.2em; margin: 0.2em 0; }
 nav#TOC > ul { padding-left: 0; }
-nav#TOC li a { text-decoration: none; color: #1a1a1a; }
+nav#TOC li a { text-decoration: none; color: #242424; }
 nav#TOC a::after { content: leader('.') " " target-counter(attr(href), page); }
 
-/* Code. Long lines wrap instead of leaving the page. The colors of the
- * pandoc token classes (kw, cf, st, ...) do not live here: pandoc inlines
- * its own highlighting CSS through the $highlighting-css$ variable of the
- * template, and the renderer appends the repository's syntax-light.css
- * after this file, which re-colors every token class with the GitHub light
- * palette of the HTML export. */
-pre, code, kbd, samp { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 8.5pt; }
+/* ---------- Code --------------------------------------------------------- */
+
+/* Long lines wrap instead of leaving the page. */
+pre, code, kbd, samp {
+  font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+  font-size: 8.5pt;
+}
 pre {
-  background: #f5f5f5;
-  border: 0.5pt solid #dddddd;
-  border-radius: 3pt;
-  padding: 6pt 8pt;
+  background: #fffaf8;
+  border: 0.5pt solid #eee2dc;
+  border-radius: 2pt;
+  padding: 7pt 10pt;
   white-space: pre-wrap;
   overflow-wrap: break-word;
-  break-inside: avoid-page;
+  /* The panel may split across pages when the block is longer than one
+   * page; a split is better than a page of empty space after a block that
+   * almost fits. */
+  break-inside: auto;
 }
-code { background: #f2f2f2; padding: 0 2pt; border-radius: 2pt; }
+code { background: #fffaf8; padding: 0 2pt; border-radius: 2pt; }
 pre code, pre .highlight { background: none; padding: 0; }
 
-/* Tables. The header row repeats on every page the table spans. */
+/* ---------- Tables ------------------------------------------------------- */
+
+/* Light uppercase headers, thin horizontal rules, pale zebra rows, close-set
+ * captions. The header row repeats on every page the table spans. */
 table {
   border-collapse: collapse;
   width: 100%;
   font-size: 9pt;
-  margin: 0.8em 0;
+  margin: 0.9em 0;
 }
 th, td {
-  border: 0.5pt solid #bbbbbb;
-  padding: 3pt 5pt;
+  border: none;
+  padding: 4pt 6pt;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
-th { background: #eeeeee; }
+thead th {
+  font-size: 8pt;
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #7c7b6f;
+  border-bottom: 1pt solid #242424;
+  background: none;
+}
+/* Thin rules between the body rows, like the reference shows. */
+tbody tr { border-bottom: 0.4pt solid #e2e0dc; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; }
-caption { font-size: 9pt; color: #444444; margin-bottom: 4pt; }
+tbody tr:nth-child(even) { background: #fffaf8; }
+caption {
+  font-size: 8.5pt;
+  color: #7c7b6f;
+  margin-top: 5pt;
+  caption-side: bottom;
+}
+
+/* ---------- Figures ------------------------------------------------------ */
 
 /* Figures. The image keeps its drawn size and never leaves the page it
  * starts on. */
 figure { margin: 1em 0; text-align: center; break-inside: avoid; }
 figure img { max-width: 100%; max-height: 240mm; }
-figcaption { font-size: 9pt; color: #444444; margin-top: 4pt; }
+figcaption { font-size: 8.5pt; color: #7c7b6f; margin-top: 4pt; }
 
+/* ---------- Blockquotes and rules ---------------------------------------- */
+
+/* Coral bar on the left and a pale tint behind the quote, like the reference
+ * shows for its quote panels. */
 blockquote {
-  border-left: 2pt solid #cccccc;
-  margin: 0.8em 0;
-  padding: 0.1em 0 0.1em 0.8em;
-  color: #444444;
+  border-left: 2pt solid #ff6f64;
+  background: #fffaf8;
+  margin: 0.9em 0;
+  padding: 0.4em 0.8em;
+  color: #242424;
 }
 
-/* Footnotes. Pandoc writes linked endnotes into a section at the end of the
- * document, so they print on the last pages. */
-section.footnotes { font-size: 9pt; }
-a.footnote-back { text-decoration: none; }
+/* Pandoc writes a thematic break as <hr>; the reference shows a thin muted
+ * rule with generous space above and below. */
+hr {
+  border: none;
+  border-top: 0.5pt solid #d4d2ce;
+  margin: 1.4em 0;
+}
 
-a { color: #0645ad; text-decoration: none; overflow-wrap: break-word; }
+/* ---------- Footnotes and links ------------------------------------------ */
+
+/* Pandoc writes linked endnotes into a section at the end of the document,
+ * so they print on the last pages. The back-link arrow repeats after every
+ * note, which reads as noise on paper; it stays visible for screen readers
+ * and is hidden in print. */
+section.footnotes { font-size: 9pt; }
+a.footnote-back { text-decoration: none; visibility: hidden; font-size: 0; }
+
+a {
+  color: #ff6f64;
+  text-decoration: underline;
+  text-underline-offset: 2pt;
+  overflow-wrap: break-word;
+}

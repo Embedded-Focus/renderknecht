@@ -38,6 +38,13 @@ ARG NODE_SHA256=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
 # build installs mermaid 12.4.0 as well. A test makes sure that mmdc loads that copy.
 ARG MERMAID_CLI_VERSION=12.2.0
 ARG MERMAID_VERSION=12.4.0
+# Raleway is the body font of the WeasyPrint print stylesheet (print.css).
+# The commit pins the two font files in the google/fonts repository, and the
+# SHA-256 values check the downloads. The Open Font License text travels in
+# docker/fonts/ and lands next to the font files, as the license requires.
+ARG RALEWAY_COMMIT=1a41ab4a2620e1e082502f8b884d05ab88d5aba3
+ARG RALEWAY_SHA256=8bbcc3eb8275c388f4bcd998832f8a4b943eadbaf6a595205312774b5951aefb
+ARG RALEWAY_ITALIC_SHA256=96629caf2202183fab46c70237055a7d67e6a5400b85413d45a77ed6f2a0770c
 # TeX Live comes from the frozen archive of TeX Live 2024, the release that
 # Debian trixie ships. The installer and the package database carry pinned
 # checksums. The database holds the SHA-512 of every package archive.
@@ -81,6 +88,18 @@ RUN wget -q -O /tmp/pandoc.tar.gz \
     && tar xzf /tmp/pandoc.tar.gz --strip-components=1 -C /usr/local \
     && rm /tmp/pandoc.tar.gz \
     && pandoc --version | head -1
+
+# Raleway is the body font of the WeasyPrint print stylesheet. The variable
+# font ships one file per style; the runtime stages copy this directory into
+# their fontconfig path and fc-match proves the family name after that. The
+# license sits next to the font files, as the Open Font License requires.
+COPY docker/fonts/raleway-OFL.txt /usr/local/share/fonts/raleway/OFL.txt
+RUN wget -q -O /usr/local/share/fonts/raleway/Raleway.ttf \
+        "https://raw.githubusercontent.com/google/fonts/${RALEWAY_COMMIT}/ofl/raleway/Raleway%5Bwght%5D.ttf" \
+    && echo "${RALEWAY_SHA256}  /usr/local/share/fonts/raleway/Raleway.ttf" | sha256sum --check \
+    && wget -q -O /usr/local/share/fonts/raleway/Raleway-Italic.ttf \
+        "https://raw.githubusercontent.com/google/fonts/${RALEWAY_COMMIT}/ofl/raleway/Raleway-Italic%5Bwght%5D.ttf" \
+    && echo "${RALEWAY_ITALIC_SHA256}  /usr/local/share/fonts/raleway/Raleway-Italic.ttf" | sha256sum --check
 
 RUN wget -q -O /tmp/pandoc-crossref.tar.xz \
         "https://github.com/lierdakil/pandoc-crossref/releases/download/${PANDOC_CROSSREF_VERSION}/pandoc-crossref-Linux-X64.tar.xz" \
@@ -291,6 +310,13 @@ COPY --from=builder-weasyprint /usr/local/bin/pandoc /usr/local/bin/pandoc-cross
 RUN ln -s pandoc /usr/local/bin/pandoc-lua \
     && ln -s pandoc /usr/local/bin/pandoc-server
 
+# Raleway, the body font of the print stylesheet, with its license text. The
+# check proves that fontconfig resolves the family name; a silent fallback
+# to Liberation Sans would change the look of every render.
+COPY --from=builder-weasyprint /usr/local/share/fonts/raleway/ /usr/local/share/fonts/raleway/
+RUN fc-cache -f > /dev/null \
+    && test "$(fc-match -f '%{family[0]}' 'Raleway')" = 'Raleway'
+
 # mermaid-cli, the pinned mermaid next to it, and the Chrome headless shell.
 # The checks are the LaTeX image's: mmdc must load the pinned mermaid copy.
 COPY --from=builder-weasyprint /usr/local/lib/node_modules/@mermaid-js/ /usr/local/lib/node_modules/@mermaid-js/
@@ -444,11 +470,17 @@ ENV PATH=/opt/texlive/bin/x86_64-linux:${PATH}
 # cannot be found". fc-match always answers with some font, so the two tests
 # compare the family name. They stop the build when one of the fonts is
 # missing.
+#
+# Raleway joins the same path. The LaTeX backend does not select it by
+# default; a document can name it as its font family, and the WeasyPrint
+# print stylesheet needs it when this image renders with that backend.
+COPY --from=builder /usr/local/share/fonts/raleway/ /usr/local/share/fonts/raleway/
 RUN mkdir -p /usr/local/share/fonts \
     && ln -s /opt/texlive/texmf-dist/fonts/opentype/adobe /usr/local/share/fonts/texmf-adobe \
     && fc-cache -f > /dev/null \
     && test "$(fc-match -f '%{family[0]}' 'Source Sans Pro')" = 'Source Sans Pro' \
-    && test "$(fc-match -f '%{family[0]}' 'Source Code Pro')" = 'Source Code Pro'
+    && test "$(fc-match -f '%{family[0]}' 'Source Code Pro')" = 'Source Code Pro' \
+    && test "$(fc-match -f '%{family[0]}' 'Raleway')" = 'Raleway'
 
 # pandoc, pandoc-crossref and Node.js from the builder. The runtime needs only
 # the node binary, not npm. pandoc runs as pandoc-lua and

@@ -141,6 +141,19 @@ Ubuntu, install `libpango-1.0-0` and `libpangoft2-1.0-0`.
 A render with a missing dependency stops with a message that names the
 extra. Nothing else changes for LaTeX and HTML renders.
 
+### The typeface of the WeasyPrint PDFs
+
+The print stylesheet sets Raleway for body text and headings. Both container
+images ship the font, so the PDFs look the same in the standard image and in
+the slim image. The font carries the SIL Open Font License 1.1, which allows
+redistribution; the license text sits next to the font files in the image and
+in `docker/fonts/raleway-OFL.txt` in this repository.
+
+A local render outside the container uses Raleway when the operating system
+provides it. Without the font, the render falls back to Liberation Sans and
+keeps the layout. Code stays in the packaged monospace font of the image in
+every environment.
+
 ### The slim image
 
 The slim image carries the WeasyPrint backend and no TeX. It still carries

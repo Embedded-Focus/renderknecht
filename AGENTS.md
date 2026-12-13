@@ -250,6 +250,13 @@ and bakes in `PDF_BACKEND=weasyprint`. Its build-time smoke renders cover
 the CLI (Unicode, GraphViz, Mermaid, a relative image) and the worker with
 an upload.
 
+Both images install Raleway, the body font that `print.css` names first in
+its font stack. The font files are pinned by commit in the `google/fonts`
+repository and checked against SHA-256; `docker/fonts/raleway-OFL.txt`
+carries the license text and lands next to the fonts in the image. Each
+runtime stage proves the family name with `fc-match`. A render on a host
+without the font falls back to Liberation Sans.
+
 ## Diagram rendering
 
 `embed_diagrams()` in `renderers/pandoc.py` renders diagram blocks before pandoc
