@@ -39,10 +39,25 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes graphviz
+          sudo apt-get install --yes graphviz libharfbuzz-subset0 libpango-1.0-0 libpangoft2-1.0-0
+
+      - name: Install Pandoc
+        env:
+          # Match the release and checksum in Dockerfile.renderknecht.
+          PANDOC_VERSION: "3.14"
+          PANDOC_SHA256: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
+        run: |
+          pandoc_dir="$(mktemp -d)"
+          archive="$pandoc_dir/pandoc.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-linux-amd64.tar.gz" \
+            --output "$archive"
+          echo "$PANDOC_SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$pandoc_dir"
+          echo "$pandoc_dir/pandoc-${PANDOC_VERSION}/bin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
-        run: uv sync --locked --all-groups
+        run: uv sync --locked --all-groups --all-extras
 
       - name: Run checks
         run: make check
