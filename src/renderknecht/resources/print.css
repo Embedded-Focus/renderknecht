@@ -37,6 +37,25 @@
  * repository's syntax-light.css after this file, which re-colors every
  * token class with the GitHub light palette of the HTML export. */
 
+/* ---------- Brand palette ----------------------------------------------- */
+
+/* The three body colors an operator can rebrand through the
+ * `weasyprint-brand` mapping of a custom preamble: the accent for the
+ * accent marks, the link color for the body links, and the tint for the
+ * tinted backgrounds. The template overrides the properties the operator
+ * set with a later :root declaration; every rule below reads its color
+ * through var(), so one declaration recolors the whole document. The
+ * fallback values are the shipped look, so a deployment without the
+ * mapping prints exactly the reference palette. The dedicated cover keeps
+ * its own keys (`titlepage-*` colors) and does not read this palette.
+ * Mermaid diagram colors and the syntax highlighting stay outside the
+ * palette on purpose. */
+:root {
+  --brand-accent: #ff6f64;
+  --brand-link: #ff6f64;
+  --brand-tint: #fffaf8;
+}
+
 /* ---------- Page -------------------------------------------------------- */
 
 @page {
@@ -164,7 +183,7 @@ h1:not(.title)::before {
   display: block;
   width: 9mm;
   height: 1.6pt;
-  background: #ff6f64;
+  background: var(--brand-accent);
   margin-bottom: 6pt;
 }
 
@@ -214,7 +233,7 @@ pre, code, kbd, samp {
   font-size: 8.5pt;
 }
 pre {
-  background: #fffaf8;
+  background: var(--brand-tint);
   border: 0.5pt solid #eee2dc;
   border-radius: 2pt;
   padding: 7pt 10pt;
@@ -225,7 +244,7 @@ pre {
    * almost fits. */
   break-inside: auto;
 }
-code { background: #fffaf8; padding: 0 2pt; border-radius: 2pt; }
+code { background: var(--brand-tint); padding: 0 2pt; border-radius: 2pt; }
 pre code, pre .highlight { background: none; padding: 0; }
 
 /* ---------- Tables ------------------------------------------------------- */
@@ -258,7 +277,7 @@ thead th {
 tbody tr { border-bottom: 0.4pt solid #e2e0dc; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; }
-tbody tr:nth-child(even) { background: #fffaf8; }
+tbody tr:nth-child(even) { background: var(--brand-tint); }
 caption {
   font-size: 8.5pt;
   color: #7c7b6f;
@@ -286,8 +305,8 @@ figcaption { font-size: 8.5pt; color: #7c7b6f; margin-top: 4pt; }
 /* Coral bar on the left and a pale tint behind the quote, like the reference
  * shows for its quote panels. */
 blockquote {
-  border-left: 2pt solid #ff6f64;
-  background: #fffaf8;
+  border-left: 2pt solid var(--brand-accent);
+  background: var(--brand-tint);
   margin: 0.9em 0;
   padding: 0.4em 0.8em;
   color: #242424;
@@ -321,7 +340,7 @@ section.footnotes > ol > li > p:first-child { display: inline; }
 a.footnote-back { text-decoration: none; visibility: hidden; font-size: 0; }
 
 a {
-  color: #ff6f64;
+  color: var(--brand-link);
   text-decoration: underline;
   text-underline-offset: 2pt;
   overflow-wrap: break-word;

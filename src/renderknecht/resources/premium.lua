@@ -36,6 +36,10 @@
 --   ...                    page; the page breaks after it
 --   :::
 --
+--   ::: title-page         legacy cover request. The filter consumes the
+--   (content optional)     block; the cover prints unless an explicit
+--                          `titlepage` Boolean suppresses it.
+--
 -- Comment markers (CLI renders only; raw HTML never passes the web route):
 --   <!-- pagebreak -->                       break to the next page
 --   <!-- landscape -->                       the next block prints landscape
@@ -428,19 +432,35 @@ function Pandoc(doc)
       i = i + 1
     end
   end
-  -- The title page is a template-level page: its flag goes to the template
-  -- as a metadata variable, and the div leaves the body. The template's
-  -- cover section carries the page break itself, so no pagebreak companion
-  -- goes out: an extra break after the cover would print an empty second
-  -- cover page.
-  for j, block in ipairs(blocks) do
+  -- The title page is a template-level page. The renderer resolves the
+  -- explicit Boolean levels of the `titlepage` switch before pandoc runs
+  -- and carries the decision as `titlepage` metadata; the template prints
+  -- the cover from the `cover-page` flag. The filter owns the legacy
+  -- level: it consumes every `::: title-page` div in the parsed blocks and
+  -- raises the flag only when no explicit Boolean applies, so an explicit
+  -- `false` suppresses the cover, at most one cover prints, and a fence
+  -- quoted inside a code block never prints one. Pandoc's block parser
+  -- decides what a div is, so the bracketed `::: {.title-page}` form and a
+  -- longer fence such as `:::: title-page` count like the plain form.
+  local legacy_cover = false
+  local kept = pandoc.List()
+  for _, block in ipairs(blocks) do
     if block.t == "Div" and component_class(block) == "title-page" then
-      doc.meta["has-title-page"] = pandoc.MetaBool(true)
-      blocks:remove(j)
-      break
+      legacy_cover = true
+    else
+      kept:insert(block)
     end
   end
-  doc.blocks = blocks
+  doc.blocks = kept
+  -- Pandoc hands a metadata Boolean to Lua as a plain boolean; every other
+  -- value (absent key, string, number) arrives in another shape. The
+  -- renderer passes an explicit Boolean through the `titlepage` metadata,
+  -- so the check covers the document's own value and the resolved
+  -- operator value alike.
+  local switch = doc.meta["titlepage"]
+  if legacy_cover and type(switch) ~= "boolean" then
+    doc.meta["cover-page"] = pandoc.MetaBool(true)
+  end
   return doc
 end
 

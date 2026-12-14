@@ -21,6 +21,7 @@ from ..util.pandoc_wrapper import (
     DEFAULT_MERMAID_LOOK,
     HTML_THEMES,
     MERMAID_LOOKS,
+    RESERVED_PRINT_VARIABLES,
     determine_pandoc_html_arguments,
 )
 from . import pandoc
@@ -28,7 +29,10 @@ from . import pandoc
 #: Front-matter keys that only the LaTeX/PDF path consumes. The HTML writer
 #: ignores them, and passing them through would print LaTeX as document text
 #: or hand pandoc settings it cannot act on. Keys with the `titlepage-`
-#: prefix (the PDF cover) are dropped by prefix, the rest by name.
+#: prefix (the LaTeX cover colors and logo) are dropped by prefix, the rest
+#: by name. The plain `titlepage` key is not in this set: it is the shared
+#: cover switch of the WeasyPrint print path, which reads it from the
+#: merged metadata and ignores it here.
 LATEX_ONLY_METADATA_KEYS = frozenset(
     {
         "header-includes",
@@ -164,6 +168,18 @@ def _prepare_metadata(
     `date: today` sentinel. The bundled preamble sets `link-citations:
     true`; a document that sets `link-citations: false` keeps its choice.
 
+    The plain `titlepage` key is stripped from the preamble before the
+    merge. It is the shared cover switch of the WeasyPrint print path: the
+    print path consults the preamble's value at the preamble level through
+    the preamble lookup, so a preamble value must not enter the merged
+    metadata, where it would read as the document's own choice. A
+    document-level `titlepage` survives the merge; the print path reads it
+    from there. The print template's own variable names
+    (:data:`renderknecht.util.pandoc_wrapper.RESERVED_PRINT_VARIABLES`)
+    leave the merged metadata as well: pandoc exposes metadata to the
+    template under the same names, so a CLI front matter could otherwise
+    fake an operator setting such as the cover flag or a brand color.
+
     :param document_yaml: The raw YAML between the front-matter fences.
     :param drop_metadata_keys: Extra front-matter keys to drop when no
         allowlist is given.
@@ -174,7 +190,12 @@ def _prepare_metadata(
     :returns: The metadata dict that goes back into the document front matter.
     """
     document: dict = yaml.load(f"---\n{document_yaml}", Loader=SafeLoader) or {}
-    metadata = {**pandoc.load_preamble(), **document}
+    preamble = {key: value for key, value in pandoc.load_preamble().items() if key != pandoc.TITLEPAGE_KEY}
+    metadata = {**preamble, **document}
+    # The template's variable names are renderer outputs, not document
+    # settings; drop them before the front matter is rewritten, so pandoc
+    # never parses them back into template variables.
+    metadata = {key: value for key, value in metadata.items() if key not in RESERVED_PRINT_VARIABLES}
     if allowed_metadata_keys is not None:
         metadata = {key: value for key, value in metadata.items() if key in allowed_metadata_keys}
     else:
@@ -183,7 +204,7 @@ def _prepare_metadata(
             for key, value in metadata.items()
             if key not in LATEX_ONLY_METADATA_KEYS
             and key not in drop_metadata_keys
-            and not key.startswith("titlepage")
+            and not key.startswith("titlepage-")
         }
     metadata = pandoc.augment_authors(metadata, pandoc.load_authors()) or {}
     pandoc.resolve_today(metadata)

@@ -162,9 +162,9 @@ class FooterLogoTest:
 
 @pytest.mark.usefixtures("provide_env")
 class TitlePageTest:
-    """The opt-in `::: title-page` cover block."""
+    """The opt-in cover of the print path and its shared `titlepage` switch."""
 
-    def _template_output(self, markdown: str) -> str:
+    def _template_output(self, markdown: str, *extra: str) -> str:
         return _run_pandoc(
             markdown,
             [
@@ -177,17 +177,48 @@ class TitlePageTest:
                 str(_TEMPLATE),
                 "--lua-filter",
                 str(_FILTER),
+                *extra,
             ],
         )
 
-    def test_filter_sets_the_flag_and_drops_the_div(self) -> None:
-        html = self._template_output("---\ntitle: T\n---\n\n::: title-page\n:::\n\n# Körper\n")
-        assert '<section class="title-page">' in html
+    def _print_args(self, markdown: str) -> list[str]:
+        """Build the print arguments through the real cover resolution."""
+        from renderknecht.renderers import html
+        from renderknecht.renderers import weasyprint as weasyprint_backend
+
+        _, metadata = html.prepare_markdown_html(markdown)
+        cover = weasyprint_backend.resolve_cover_settings(metadata)
+        return determine_pandoc_print_arguments(metadata, cover=cover)
+
+    def test_filter_consumes_the_block_and_prints_the_cover(self) -> None:
+        markdown = "---\ntitle: T\n---\n\n::: title-page\n:::\n\n# Körper\n"
+        html = self._template_output(markdown)
+        assert '<section class="title-page">' in html, "the legacy block decides the cover"
         assert "Körper" in html
         # The cover prints the metadata once and the body starts after it;
         # no empty break div rides after the section.
         assert html.index("</section>") < html.index("Körper")
         assert '<div class="pagebreak">' not in html
+
+    def test_filter_defers_to_an_explicit_false(self) -> None:
+        """An explicit `titlepage: false` suppresses the cover of the block."""
+        markdown = "---\ntitle: T\ntitlepage: false\n---\n\n::: title-page\n:::\n\n# Körper\n"
+        html = self._template_output(markdown)
+        assert '<section class="title-page">' not in html
+        assert "Körper" in html
+
+    def test_filter_reads_the_block_like_pandoc_does(self) -> None:
+        """The bracketed attribute form and a longer fence both count."""
+        for block in ("::: {.title-page}\n:::", ":::: title-page\n:::\n::::"):
+            markdown = f"---\ntitle: T\n---\n\n{block}\n\n# Körper\n"
+            html = self._template_output(markdown)
+            assert '<section class="title-page">' in html, block
+
+    def test_quoted_fence_inside_a_code_block_prints_no_cover(self) -> None:
+        markdown = "---\ntitle: T\n---\n\n```text\n::: title-page\n:::\n```\n\n# Körper\n"
+        html = self._template_output(markdown)
+        assert '<section class="title-page">' not in html
+        assert "::: title-page" in html, "the code example keeps its content"
 
     def test_document_without_the_block_keeps_the_opening_title_block(self) -> None:
         html = self._template_output("---\ntitle: T\n---\n\n# Körper\n")
@@ -213,7 +244,7 @@ class TitlePageTest:
             "---\ntitle: Deckblattprüfung\nsubtitle: Untertitel\nauthor:\n  - Eine Autorin\n"
             "date: 13.12.2026\n---\n\n::: title-page\n:::\n\n# Erster Abschnitt\n\nText.\n"
         )
-        pdf = _render_pdf(markdown, determine_pandoc_print_arguments({}))
+        pdf = _render_pdf(markdown, self._print_args(markdown))
         cover_text, body_text = _page_texts(pdf)[:2]
         assert "Deckblattprüfung" in cover_text
         assert "Eine Autorin" in cover_text
@@ -226,6 +257,16 @@ class TitlePageTest:
         assert re.search(r"\d+ / \d+", body_text)
         assert "Deckblattprüfung" in body_text
 
+    def test_document_switch_prints_the_cover_without_the_block(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        os.environ["PREAMBLE_YAML"] = "/dev/null"
+        markdown = "---\ntitle: Schalterdeckblatt\ntitlepage: true\n---\n\n# Körper\n"
+        pdf = _render_pdf(markdown, self._print_args(markdown))
+        pages = _page_texts(pdf)
+        assert "Schalterdeckblatt" in pages[0]
+        assert "Körper" in pages[1]
+        assert len(pages) == 2
+
     def test_cover_prints_each_author_on_its_own_line(self) -> None:
         pytest.importorskip("weasyprint")
         os.environ["PREAMBLE_YAML"] = "/dev/null"
@@ -233,11 +274,9 @@ class TitlePageTest:
             "---\ntitle: Mehr Autoren\nauthor:\n  - Eine Autorin\n  - Zweiter Autor\n---\n\n"
             "::: title-page\n:::\n\n# Körper\n"
         )
-        _render_pdf(markdown, determine_pandoc_print_arguments({}))
-        html = _run_pandoc(
-            markdown,
-            determine_pandoc_print_arguments({}),
-        )
+        args = self._print_args(markdown)
+        _render_pdf(markdown, args)
+        html = _run_pandoc(markdown, args)
         # The template prints one author paragraph per front-matter entry.
         cover = html.split("</section>")[0]
         assert cover.count('<p class="author">') == 2
@@ -251,7 +290,7 @@ class TitlePageTest:
             "---\ntitle: Ein ausgesprochen langer Dokumenttitel der über mehrere "
             "Zeilen umbricht\n---\n\n::: title-page\n:::\n\n# Körper\n"
         )
-        pdf = _render_pdf(markdown, determine_pandoc_print_arguments({}))
+        pdf = _render_pdf(markdown, self._print_args(markdown))
         pages = _page_texts(pdf)
         assert len(pages) == 2
         assert "Ein ausgesprochen langer" in pages[0]
@@ -261,7 +300,7 @@ class TitlePageTest:
         pytest.importorskip("weasyprint")
         os.environ["PREAMBLE_YAML"] = "/dev/null"
         markdown = "---\ntitle: Nur der Titel\n---\n\n::: title-page\n:::\n\n# Körper\n"
-        pdf = _render_pdf(markdown, determine_pandoc_print_arguments({}))
+        pdf = _render_pdf(markdown, self._print_args(markdown))
         pages = _page_texts(pdf)
         assert "Nur der Titel" in pages[0]
         assert len(pages) == 2

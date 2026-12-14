@@ -1,6 +1,7 @@
 import base64
 import importlib.resources
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from .yaml import YAMLMetadata
@@ -28,6 +29,89 @@ def resolve_footer_logo() -> Path | None:
 
     path = _resolve_resource("FOOTER_LOGO_SVG", "footer-logo.svg")
     return path if path is not None and path.is_file() else None
+
+
+@dataclass(frozen=True)
+class CoverSettings:
+    """The resolved cover state of one WeasyPrint render.
+
+    The renderer resolves the explicit Boolean levels of the cover switch
+    before the pandoc command is built; this object carries the result to
+    :func:`determine_pandoc_print_arguments`, which turns it into template
+    variables and metadata. The defaults describe "no explicit Boolean and
+    no operator branding": the premium filter then decides from the legacy
+    `::: title-page` blocks of the parsed document.
+
+    :var switch: The explicit Boolean of the cover switch, or None. True and
+        False are decided levels (the document's front matter or the
+        operator's custom preamble); the builder turns them into the
+        `cover-page` variable and the `titlepage` metadata that the filter
+        defers to. None leaves the decision to the filter's legacy scan.
+    :var color: Cover page background as `#rrggbb`, or None to keep the page
+        background.
+    :var rule_color: Color of the rule above the title group as `#rrggbb`,
+        or None to keep the stylesheet color.
+    :var text_color: Color of the cover text as `#rrggbb`, or None to keep
+        the stylesheet colors.
+    :var logo_path: SVG file for the cover logo, or None. The argument
+        builder falls back to the footer logo when the file is unavailable.
+    """
+
+    switch: bool | None = None
+    color: str | None = None
+    rule_color: str | None = None
+    text_color: str | None = None
+    logo_path: Path | None = None
+
+
+#: Template variable names that the print path owns. Pandoc exposes document
+#: metadata to the template under the same names as the renderer's own
+#: variables, so a CLI front matter could otherwise fake an operator
+#: setting: `cover-page: true` would print a cover the switch suppressed,
+#: and `brand-accent` would recolor the body. The metadata preparation
+#: strips these names before the front matter reaches pandoc. The web
+#: route's allowlist excludes them already; this strip is the CLI-side
+#: guard. `has-title-page` is the retired name of the cover flag and strips
+#: with the rest.
+RESERVED_PRINT_VARIABLES = frozenset(
+    {
+        "cover-page",
+        "cover-color",
+        "cover-rule-color",
+        "cover-text-color",
+        "cover-logo-svg",
+        "footer-logo-svg",
+        "brand-accent",
+        "brand-link",
+        "brand-tint",
+        "has-title-page",
+    }
+)
+
+
+def resolve_cover_logo(logo: Path | None) -> Path | None:
+    """Return the SVG file that a `titlepage-logo` setting contributes to the cover.
+
+    The LaTeX cover prints a PDF logo (Eisvogel includes it with
+    `\\includegraphics`), so an operator preamble usually names a `.pdf`
+    file. The print path needs vector art that WeasyPrint renders itself,
+    so a `.pdf` setting maps to the sibling SVG with the same base name
+    (`logo.pdf` to `logo.svg`). An `.svg` setting is used directly. Any
+    other suffix, and a file that does not exist, contributes nothing: the
+    caller falls back to the footer logo.
+
+    :param logo: The `titlepage-logo` path of the operator's custom
+        preamble, already resolved against the preamble's directory.
+    :returns: Path of an existing SVG file, or None.
+    """
+    if logo is None:
+        return None
+    path = Path(logo)
+    if path.suffix.lower() == ".pdf":
+        path = path.with_suffix(".svg")
+    if path.suffix.lower() != ".svg":
+        return None
+    return path if path.is_file() else None
 
 
 #: The LaTeX engine that pandoc drives for PDF output. XeTeX is Unicode-aware:
@@ -219,7 +303,12 @@ def _common_html_arguments(
 
 
 def determine_pandoc_print_arguments(
-    metadata: YAMLMetadata, *, raw_html: bool = True, metadata_file: Path | None = None
+    metadata: YAMLMetadata,
+    *,
+    raw_html: bool = True,
+    metadata_file: Path | None = None,
+    cover: CoverSettings = CoverSettings(),
+    brand_palette: dict[str, str] | None = None,
 ) -> list[str]:
     """Build the pandoc command that produces the input for WeasyPrint.
 
@@ -239,6 +328,18 @@ def determine_pandoc_print_arguments(
         document's YAML metadata blocks are not parsed, so an untrusted
         document cannot carry metadata in its body. The CLI render leaves
         this unset and keeps front-matter metadata.
+    :param cover: The resolved cover state of the render. A True switch adds
+        the `cover-page` variable that the print template gates the cover
+        section on; a decided switch (True or False) also rides as
+        `titlepage` metadata, so the premium filter defers its legacy
+        `::: title-page` scan. The normalized cover colors and the cover
+        logo travel as variables whenever a cover can still print; the
+        cover logo falls back to the operator footer logo when the cover's
+        own SVG is unavailable.
+    :param brand_palette: The operator's body brand colors (`accent`, `link`,
+        `tint`) as `#rrggbb` values, or None to keep the shipped palette.
+        The values become CSS custom properties that the print stylesheets
+        consume; a pad cannot set them.
     :returns: The pandoc argument list for the WeasyPrint print path. The
         `footer-logo-svg` variable carries the operator-installed footer
         logo when one exists; the template prints it into the center footer
@@ -255,6 +356,40 @@ def determine_pandoc_print_arguments(
         # URL with its own engine.
         encoded = base64.b64encode(footer_logo.read_bytes()).decode("ascii")
         pandoc_args += ["--variable", f"footer-logo-svg:data:image/svg+xml;base64,{encoded}"]
+    if cover.switch is True:
+        pandoc_args += ["--variable", "cover-page:true"]
+    if cover.switch is not None:
+        # The premium filter consumes the legacy cover blocks and raises the
+        # `cover-page` flag for them, but only when no explicit Boolean
+        # applies. The resolved value therefore rides along even when it is
+        # only the operator's: without it, a legacy block could resurrect a
+        # cover that the operator suppressed.
+        pandoc_args += ["--metadata", f"titlepage:{'true' if cover.switch else 'false'}"]
+    for name, value in (
+        ("cover-color", cover.color),
+        ("cover-rule-color", cover.rule_color),
+        ("cover-text-color", cover.text_color),
+    ):
+        # The values ride regardless of the switch: the template uses them
+        # only inside the cover section, and a cover can still come from a
+        # legacy block after this command is built.
+        if value is not None:
+            pandoc_args += ["--variable", f"{name}:{value}"]
+    if cover.switch is not False:
+        # A cover can still print (from the switch above or from a legacy
+        # block in the filter), so the cover logo rides along. The cover
+        # logo is an operator asset like the footer logo: the custom
+        # preamble (or the footer fallback) selects it, never the document,
+        # so the web asset policy stays intact. The data URL keeps the
+        # artwork vector and reachable on every route.
+        cover_logo = resolve_cover_logo(cover.logo_path) or resolve_footer_logo()
+        if cover_logo is not None:
+            encoded = base64.b64encode(cover_logo.read_bytes()).decode("ascii")
+            pandoc_args += ["--variable", f"cover-logo-svg:data:image/svg+xml;base64,{encoded}"]
+    if brand_palette:
+        for key in ("accent", "link", "tint"):
+            if value := brand_palette.get(key):
+                pandoc_args += ["--variable", f"brand-{key}:{value}"]
     return pandoc_args + [
         "--template",
         str(_RESOURCES / "pdf-template.html"),

@@ -29,9 +29,50 @@ $if(footer-logo-svg)$
 @page cover { @bottom-center { content: none; } }
 </style>
 $endif$
+$if(cover-page)$
+<style>
+/* The operator's cover colors, resolved by the renderer from the custom
+ * preamble. This block rides after the print stylesheets, so each rule
+ * wins over the shipped color it replaces. A missing color keeps the
+ * shipped one, because the renderer passes only the values an operator
+ * actually set. */
+$if(cover-color)$
+@page cover { background: $cover-color$; }
+$endif$
+$if(cover-rule-color)$
+.title-page-rule { background: $cover-rule-color$; }
+$endif$
+$if(cover-text-color)$
+.title-page h1.title,
+.title-page p.subtitle,
+.title-page p.author,
+.title-page-foot .date { color: $cover-text-color$; }
+$endif$
+</style>
+$endif$
+$if(brand-accent)$
+<style>
+/* The operator's body brand colors as CSS custom properties. The print
+ * stylesheet declares the shipped palette on :root; this later declaration
+ * replaces the property the operator set, and the var() references in the
+ * stylesheets pick the new value up everywhere. One block per color: a
+ * partial palette replaces only the colors it names. */
+:root { --brand-accent: $brand-accent$; }
+</style>
+$endif$
+$if(brand-link)$
+<style>
+:root { --brand-link: $brand-link$; }
+</style>
+$endif$
+$if(brand-tint)$
+<style>
+:root { --brand-tint: $brand-tint$; }
+</style>
+$endif$
 </head>
 <body class="markdown-body">
-$if(has-title-page)$
+$if(cover-page)$
 $if(title)$
 <section class="title-page">
 <div class="title-page-rule"></div>
@@ -41,7 +82,7 @@ $if(subtitle)$<p class="subtitle">$subtitle$</p>$endif$
 $for(author)$<p class="author">$author$</p>$endfor$
 </div>
 <div class="title-page-foot">
-$if(footer-logo-svg)$<img class="cover-logo" src="$footer-logo-svg$" alt="" />$endif$
+$if(cover-logo-svg)$<img class="cover-logo" src="$cover-logo-svg$" alt="" />$endif$
 $if(date)$<p class="date">$date$</p>$endif$
 </div>
 </section>

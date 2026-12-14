@@ -1,0 +1,728 @@
+"""Tests for the shared cover switch and the operator branding of the print path.
+
+The cover switch (`titlepage`) is shared with the LaTeX backend: a document
+Boolean wins over the operator's custom preamble Boolean, which wins over
+the legacy `::: title-page` block. The two Boolean levels are resolved
+before the pandoc run; the premium filter owns the legacy level and reads
+it from Pandoc's parsed blocks, so a fence quoted inside a code example
+never prints a cover and the bracketed div form counts like the plain
+form. The bundled preamble's `titlepage: true` counts as unset on the
+print path, so existing renders keep their page count, while the LaTeX
+path keeps it as its cover default. The cover colors, the cover logo, and
+the `weasyprint-brand` body palette are operator settings: they come from
+the custom preamble alone, so a document or a web pad can request or
+suppress a cover but cannot rebrand it, and the print template's own
+variable names leave the CLI metadata before pandoc sees them. The PDF
+checks reuse the content-stream helpers of
+:mod:`tests.test_premium_print_features`, so no extra PDF library joins
+the dependencies.
+"""
+
+import base64
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from renderknecht.renderers import html, pandoc
+from renderknecht.renderers import weasyprint as weasyprint_backend
+from renderknecht.util.pandoc_wrapper import (
+    CoverSettings,
+    determine_pandoc_print_arguments,
+    resolve_cover_logo,
+    resolve_footer_logo,
+)
+from tests.pdf_helpers import pdf_stroke_colors
+from tests.test_premium_print_features import (
+    _SVG_FIXTURE,
+    _fill_colors,
+    _page_texts,
+    _render_pdf,
+)
+
+pytestmark = pytest.mark.usefixtures("provide_env")
+
+
+@pytest.fixture()
+def provide_env() -> Iterator[None]:
+    orig_env = os.environ.copy()
+    yield
+    os.environ.clear()
+    os.environ.update(orig_env)
+
+
+_BUNDLED_RULE_RGB = (0xF2, 0x5C, 0x05)
+
+
+def _rgb(rgb: tuple[int, int, int]) -> bytes:
+    """Return a color as the `rg` operator text, tolerant of dropped zeros.
+
+    WeasyPrint writes the color components with up to six decimals and
+    drops trailing zeros (`1` for 1.000000), so the comparison strips them
+    the same way.
+
+    :param rgb: The RGB components, each 0 to 255.
+    :returns: The operator text without the trailing `rg`, e.g.
+        ``b"1 0.435294 0.392157"`` for ``#ff6f64``.
+    """
+    return " ".join(f"{part / 255:.6f}".rstrip("0").rstrip(".") for part in rgb).encode()
+
+
+def _has_fill(fills: set[bytes], rgb: tuple[int, int, int]) -> bool:
+    """Whether the fill operators of a PDF contain the given color."""
+    return _rgb(rgb) + b" rg" in fills
+
+
+def _write_preamble(tmp_path: Path, text: str) -> Path:
+    """Write a custom preamble and point `PREAMBLE_YAML` at it.
+
+    :param tmp_path: The test's temporary directory.
+    :param text: The preamble YAML.
+    :returns: The preamble path.
+    """
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text(text)
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+    return preamble
+
+
+def _bundled_environment(tmp_path: Path) -> None:
+    """Point the resource lookup at the bundled preamble.
+
+    Every override is removed and the XDG config directory is emptied, so
+    :func:`renderknecht.renderers.pandoc.load_preamble_source` falls through
+    to the bundled file, as a deployment without operator configuration does.
+    """
+    os.environ.pop("PREAMBLE_YAML", None)
+    os.environ.pop("RESOURCES_DIR", None)
+    os.environ.pop("FOOTER_LOGO_SVG", None)
+    xdg = tmp_path / "xdg"
+    xdg.mkdir()
+    os.environ["XDG_CONFIG_HOME"] = str(xdg)
+
+
+def _print_args(markdown: str) -> list[str]:
+    """Build the print arguments of one CLI render through the real resolution.
+
+    The brand palette rides along like :func:`renderknecht.renderers.
+    weasyprint.render_markdown_weasyprint` passes it, so a custom preamble
+    with a `weasyprint-brand` mapping recolors the render here too.
+    """
+    _, metadata = html.prepare_markdown_html(markdown)
+    cover = weasyprint_backend.resolve_cover_settings(metadata)
+    preamble, preamble_path = pandoc.load_preamble_source()
+    brand = weasyprint_backend.resolve_brand_palette(preamble) if preamble_path is not None else {}
+    return determine_pandoc_print_arguments(metadata, cover=cover, brand_palette=brand)
+
+
+def _render_real(markdown: str) -> bytes:
+    """Render through the whole CLI pipeline, preparation included.
+
+    :func:`tests.test_premium_print_features._render_pdf` feeds the raw
+    document to pandoc, which is equivalent when the front matter carries
+    no reserved names. The renderer prepares the front matter first, and
+    the preparation strips the reserved names, so the guard tests render
+    through this helper instead.
+    """
+    pytest.importorskip("weasyprint")
+    html_document = weasyprint_backend.render_markdown_weasyprint(markdown)
+    # The renderer wrote a full PDF; the helpers below read it back from
+    # the bytes, so no temporary file is needed.
+    return html_document
+
+
+def _variables(args: list[str]) -> dict[str, str]:
+    """Return the `--variable` settings of a pandoc argument list, keyed by name."""
+    variables = {}
+    for index, arg in enumerate(args):
+        if arg == "--variable":
+            name, _, value = args[index + 1].partition(":")
+            variables[name] = value
+    return variables
+
+
+# The shared switch, resolved without a render
+
+
+def test_resolve_cover_switch_decides_the_explicit_levels_only() -> None:
+    resolve = pandoc.resolve_cover_switch
+    assert resolve(True, False) is True, "the document Boolean wins"
+    assert resolve(False, True) is False, "an explicit false wins at its level"
+    assert resolve(None, True) is True, "the preamble Boolean decides without a document one"
+    assert resolve(None, False) is False, "the preamble false suppresses the cover"
+    assert resolve(None, None) is None, "no Boolean leaves the cover to the legacy block"
+    assert resolve("yes", True) is True, "a non-Boolean document value counts as unset"
+    assert resolve("yes", None) is None, "a non-Boolean document value counts as unset"
+
+
+def test_explicit_bool_accepts_booleans_only() -> None:
+    assert pandoc.explicit_bool(True) is True
+    assert pandoc.explicit_bool(False) is False
+    assert pandoc.explicit_bool(None) is None
+    assert pandoc.explicit_bool("true") is None
+    assert pandoc.explicit_bool(1) is None
+
+
+# The legacy block, decided by the premium filter on Pandoc's parsed blocks
+
+
+class LegacyCoverTest:
+    """The legacy `::: title-page` block against real renders.
+
+    The filter reads Pandoc's parsed blocks, so the detection covers every
+    fence form the Markdown reader accepts and skips everything that is
+    not a div. Each render runs through the real argument builder with no
+    Boolean on either level, so the filter alone decides.
+    """
+
+    def _pages(self, tmp_path: Path, body: str) -> list[str]:
+        _bundled_environment(tmp_path)
+        markdown = f"---\ntitle: Altformprobe\n---\n\n{body}\n\n# Körper\n"
+        return _page_texts(_render_pdf(markdown, _print_args(markdown)))
+
+    def test_plain_block_prints_the_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        pages = self._pages(tmp_path, "::: title-page\n:::")
+        assert len(pages) == 2
+        assert "Altformprobe" in pages[0]
+
+    def test_bracketed_attribute_block_prints_the_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        assert len(self._pages(tmp_path, "::: {.title-page}\n:::")) == 2
+
+    def test_longer_fence_prints_the_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        assert len(self._pages(tmp_path, ":::: title-page\n:::\n::::")) == 2
+
+    def test_quoted_fence_inside_a_code_block_prints_no_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        pages = self._pages(tmp_path, "```text\n::: title-page\n:::\n```")
+        assert len(pages) == 1, "the code example is not a div"
+
+    def test_multiple_blocks_produce_one_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        pages = self._pages(tmp_path, "::: title-page\n:::\n\n::: title-page\n:::")
+        assert len(pages) == 2, "the second block leaves no second cover"
+
+    def test_operator_false_beats_the_block(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: false\n")
+        markdown = "---\ntitle: Betreiberverneinung\n---\n\n::: title-page\n:::\n\n# Körper\n"
+        pages = _page_texts(_render_pdf(markdown, _print_args(markdown)))
+        assert len(pages) == 1
+        assert "Betreiberverneinung" in pages[0]
+
+
+# Cover precedence with real renders
+
+
+class CoverPrecedenceTest:
+    """The switch levels against the WeasyPrint print path."""
+
+    def test_bundled_titlepage_true_prints_no_cover(self, tmp_path: Path) -> None:
+        """The bundled preamble's cover default stays a LaTeX default.
+
+        The bundled preamble carries `titlepage: true` for the LaTeX
+        backend. The print path treats the value as unset, so a document
+        without a cover request keeps the inline title block and its page
+        count.
+        """
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = "---\ntitle: Standardprobe\n---\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        pages = _page_texts(pdf)
+        assert len(pages) == 1
+        assert "Standardprobe" in pages[0]
+
+    def test_document_true_prints_the_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = "---\ntitle: Schalterprobe\ntitlepage: true\n---\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        cover_text, body_text = _page_texts(pdf)[:2]
+        assert "Schalterprobe" in cover_text
+        assert "Körper" in body_text
+        assert len(_page_texts(pdf)) == 2
+
+    def test_document_false_beats_the_legacy_block(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = "---\ntitle: Unterdrückung\ntitlepage: false\n---\n\n::: title-page\n:::\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        pages = _page_texts(pdf)
+        assert len(pages) == 1, "the explicit false suppresses the cover"
+        assert "Unterdrückung" in pages[0]
+
+    def test_document_false_beats_a_preamble_true(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: true\n")
+        markdown = "---\ntitle: Voreinstellung\ntitlepage: false\n---\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        assert len(_page_texts(pdf)) == 1
+
+    def test_document_true_beats_a_preamble_false(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: false\n")
+        markdown = "---\ntitle: Gegenprobe\ntitlepage: true\n---\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        assert len(_page_texts(pdf)) == 2
+
+    def test_preamble_true_prints_the_cover_when_the_document_is_silent(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: true\n")
+        markdown = "---\ntitle: Betreibervoreinstellung\n---\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        pages = _page_texts(pdf)
+        assert len(pages) == 2
+        assert "Betreibervoreinstellung" in pages[0]
+
+    def test_preamble_false_beats_the_legacy_block(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: false\n")
+        markdown = "---\ntitle: Betreiberverneinung\n---\n\n::: title-page\n:::\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        assert len(_page_texts(pdf)) == 1
+
+    def test_non_boolean_switch_falls_through_to_the_legacy_block(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        silent = '---\ntitle: Textwert\ntitlepage: "yes"\n---\n\n# Körper\n'
+        assert len(_page_texts(_render_pdf(silent, _print_args(silent)))) == 1
+        with_block = '---\ntitle: Textwert\ntitlepage: "yes"\n---\n\n::: title-page\n:::\n\n# Körper\n'
+        assert len(_page_texts(_render_pdf(with_block, _print_args(with_block)))) == 2
+
+    def test_switch_and_legacy_block_produce_one_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = "---\ntitle: Coverprobe\ntitlepage: true\n---\n\n::: title-page\n:::\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        pages = _page_texts(pdf)
+        assert len(pages) == 2, "the legacy block leaves no second cover"
+        assert "Körper" in pages[1], "the body starts on the page after the cover"
+        assert "Coverprobe" in pages[0]
+
+    def test_latex_path_keeps_the_bundled_cover_default(self) -> None:
+        """The LaTeX path still reads the bundled `titlepage: true`."""
+        os.environ.pop("PREAMBLE_YAML", None)
+        os.environ.pop("RESOURCES_DIR", None)
+        _, metadata = pandoc.augment_yaml_preamble("---\ntitle: x\n---\n")
+        assert metadata is not None
+        assert metadata["titlepage"] is True
+
+
+# Cover colors
+
+
+class CoverColorsTest:
+    """The LaTeX cover color keys, read from the operator's custom preamble."""
+
+    _PREAMBLE = (
+        "titlepage: true\n"
+        'titlepage-color: "0a1a2f"\n'
+        'titlepage-rule-color: "00b4d8"\n'
+        'titlepage-text-color: "ffffff"\n'
+    )
+    _MARKDOWN = "---\ntitle: Farbprobe\n---\n\n# Körper\n"
+
+    def _render(self, tmp_path: Path, preamble: str) -> bytes:
+        _write_preamble(tmp_path, preamble)
+        markdown = self._MARKDOWN
+        return _render_pdf(markdown, _print_args(markdown))
+
+    def test_branded_cover_uses_the_operator_colors(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        pdf = self._render(tmp_path, self._PREAMBLE)
+        fills = _fill_colors(pdf)
+        assert _has_fill(fills, (0x0A, 0x1A, 0x2F)), "the cover background"
+        assert _has_fill(fills, (0x00, 0xB4, 0xD8)), "the cover rule"
+        assert _has_fill(fills, (0xFF, 0xFF, 0xFF)), "the cover text"
+
+    def test_partial_palette_keeps_the_shipped_colors_for_the_rest(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        pdf = self._render(tmp_path, 'titlepage: true\ntitlepage-rule-color: "00b4d8"\n')
+        fills = _fill_colors(pdf)
+        assert _has_fill(fills, (0x00, 0xB4, 0xD8))
+        assert not _has_fill(fills, (0x0A, 0x1A, 0x2F))
+
+    def test_invalid_colors_keep_the_shipped_colors(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        preamble = (
+            "titlepage: true\n"
+            "titlepage-color: dunkel\n"
+            'titlepage-rule-color: "12345"\n'
+            'titlepage-text-color: "#1234567"\n'
+        )
+        pdf = self._render(tmp_path, preamble)
+        fills = _fill_colors(pdf)
+        assert _has_fill(fills, (0xFF, 0x6F, 0x64)), "the shipped cover rule"
+        assert not _has_fill(fills, (0x0A, 0x1A, 0x2F))
+
+    def test_bundled_preamble_colors_do_not_reach_the_cover(self, tmp_path: Path) -> None:
+        """The bundled cover colors stay LaTeX-only.
+
+        The bundled preamble carries `titlepage-rule-color: f25c05` for the
+        LaTeX cover. The print path ignores it, so a deployment without a
+        custom preamble keeps the shipped coral.
+        """
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = "---\ntitle: Bundprobe\ntitlepage: true\n---\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        fills = _fill_colors(pdf)
+        assert _has_fill(fills, (0xFF, 0x6F, 0x64))
+        assert not _has_fill(fills, _BUNDLED_RULE_RGB)
+
+
+# Cover logo
+
+
+class CoverLogoTest:
+    """The operator's `titlepage-logo` on the cover, with the footer fallback."""
+
+    def test_resolve_cover_logo_maps_a_pdf_to_the_sibling_svg(self, tmp_path: Path) -> None:
+        (tmp_path / "logo.pdf").write_bytes(b"%PDF-1.4\n")
+        (tmp_path / "logo.svg").write_text(_SVG_FIXTURE)
+        assert resolve_cover_logo(tmp_path / "logo.pdf") == tmp_path / "logo.svg"
+
+    def test_resolve_cover_logo_accepts_an_svg_path_directly(self, tmp_path: Path) -> None:
+        logo = tmp_path / "logo.svg"
+        logo.write_text(_SVG_FIXTURE)
+        assert resolve_cover_logo(logo) == logo
+
+    def test_resolve_cover_logo_rejects_missing_and_foreign_files(self, tmp_path: Path) -> None:
+        (tmp_path / "logo.pdf").write_bytes(b"%PDF-1.4\n")
+        assert resolve_cover_logo(tmp_path / "logo.pdf") is None, "no sibling SVG"
+        assert resolve_cover_logo(tmp_path / "logo.svg") is None, "file does not exist"
+        (tmp_path / "art.png").write_bytes(b"PNG")
+        assert resolve_cover_logo(tmp_path / "art.png") is None, "not a vector format"
+        assert resolve_cover_logo(None) is None
+
+    def test_cover_arguments_embed_the_operator_logo_as_svg_data_url(self, tmp_path: Path) -> None:
+        logo = tmp_path / "logo.svg"
+        logo.write_text(_SVG_FIXTURE)
+        _bundled_environment(tmp_path)
+        args = _print_args("---\ntitle: T\n---\n\n# Körper\n")
+        # No operator preamble: no cover logo source, and no footer logo to
+        # fall back to.
+        assert "cover-logo-svg" not in _variables(args)
+
+        _write_preamble(tmp_path, "titlepage: true\ntitlepage-logo: logo.svg\n")
+        args = _print_args("---\ntitle: T\n---\n\n# Körper\n")
+        variables = _variables(args)
+        scheme, _, encoded = variables["cover-logo-svg"].partition(",")
+        assert scheme == "data:image/svg+xml;base64"
+        assert base64.b64decode(encoded) == _SVG_FIXTURE.encode()
+
+    def test_cover_logo_falls_back_to_the_footer_logo(self, tmp_path: Path) -> None:
+        footer = tmp_path / "footer-logo.svg"
+        footer.write_text(_SVG_FIXTURE)
+        os.environ["FOOTER_LOGO_SVG"] = str(footer)
+        # A preamble logo without a usable SVG contributes nothing.
+        _write_preamble(tmp_path, "titlepage: true\ntitlepage-logo: logo.pdf\n")
+        markdown = "---\ntitle: T\n---\n\n# Körper\n"
+        variables = _variables(_print_args(markdown))
+        scheme, _, encoded = variables["cover-logo-svg"].partition(",")
+        assert scheme == "data:image/svg+xml;base64"
+        assert base64.b64decode(encoded) == _SVG_FIXTURE.encode(), "the footer fallback"
+        # The footer logo keeps its own control and its own variable.
+        assert resolve_footer_logo() == footer
+        assert base64.b64decode(variables["footer-logo-svg"].partition(",")[2]) == _SVG_FIXTURE.encode()
+
+    def test_cover_without_a_logo_source_prints_no_logo_variable(self, tmp_path: Path) -> None:
+        _write_preamble(tmp_path, "titlepage: true\n")
+        args = _print_args("---\ntitle: T\n---\n\n# Körper\n")
+        assert "cover-logo-svg" not in _variables(args)
+        assert "footer-logo-svg" not in _variables(args)
+
+    def test_document_cannot_name_the_cover_logo(self, tmp_path: Path) -> None:
+        """The logo stays an operator asset, on the CLI route too."""
+        evil = tmp_path / "evil.svg"
+        evil.write_text(_SVG_FIXTURE)
+        markdown = f"---\ntitle: T\ntitlepage: true\ntitlepage-logo: {evil}\n---\n\n# Körper\n"
+        assert "cover-logo-svg" not in _variables(_print_args(markdown))
+
+    def test_rendered_cover_carries_the_logo_as_vector_art(self, tmp_path: Path) -> None:
+        """The cover logo becomes vector paths, like the footer logo."""
+        pytest.importorskip("weasyprint")
+        logo = tmp_path / "logo.svg"
+        logo.write_text(_SVG_FIXTURE)
+        _write_preamble(tmp_path, "titlepage: true\ntitlepage-logo: logo.svg\n")
+        markdown = "---\ntitle: Logoprobe\n---\n\n# Körper\n"
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        cover_text = _page_texts(pdf)[0]
+        assert "Logoprobe" in cover_text
+        # The fixture's odd stroke color (1, 2, 3) proves the artwork was
+        # drawn as vector paths, not embedded as a raster image.
+        strokes = pdf_stroke_colors(pdf)
+        assert _rgb((1, 2, 3)) + b" RG" in strokes
+        assert b"/Subtype /Image" not in pdf
+
+
+# Body brand palette
+
+
+class BrandPaletteTest:
+    """The operator-only `weasyprint-brand` mapping for the body colors."""
+
+    _PREAMBLE = 'weasyprint-brand:\n  accent: "0055ff"\n  link: "0077aa"\n  tint: "eef7ff"\n'
+    _MARKDOWN = (
+        "---\ntitle: Markenprobe\n---\n\n# Erster Abschnitt\n\n"
+        "Text mit [einem Link](https://example.org).\n\n> Ein Zitat.\n"
+    )
+
+    def test_resolve_brand_palette_reads_the_full_mapping(self) -> None:
+        palette = weasyprint_backend.resolve_brand_palette(
+            {"weasyprint-brand": {"accent": "#0055FF", "link": "0077aa", "tint": "eef7ff"}}
+        )
+        assert palette == {"accent": "#0055ff", "link": "#0077aa", "tint": "#eef7ff"}
+
+    def test_resolve_brand_palette_keeps_valid_keys_of_a_partial_mapping(self) -> None:
+        palette = weasyprint_backend.resolve_brand_palette(
+            {"weasyprint-brand": {"accent": "0055ff", "link": "zzzzzz", "tint": 7}}
+        )
+        assert palette == {"accent": "#0055ff"}
+
+    def test_resolve_brand_palette_ignores_a_broken_mapping(self) -> None:
+        assert weasyprint_backend.resolve_brand_palette({}) == {}
+        assert weasyprint_backend.resolve_brand_palette({"weasyprint-brand": None}) == {}
+        assert weasyprint_backend.resolve_brand_palette({"weasyprint-brand": "blau"}) == {}
+
+    def test_brand_recolors_accent_links_and_tint(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, self._PREAMBLE)
+        markdown = self._MARKDOWN
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        fills = _fill_colors(pdf)
+        assert _has_fill(fills, (0x00, 0x55, 0xFF)), "the accent marks"
+        assert _has_fill(fills, (0x00, 0x77, 0xAA)), "the links"
+        assert _has_fill(fills, (0xEE, 0xF7, 0xFF)), "the tinted backgrounds"
+        assert not _has_fill(fills, (0xFF, 0x6F, 0x64)), "the shipped accent is fully replaced"
+        assert not _has_fill(fills, (0xFF, 0xFA, 0xF8)), "the shipped tint"
+
+    def test_partial_palette_recolors_only_its_keys(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, 'weasyprint-brand:\n  link: "0077aa"\n')
+        markdown = self._MARKDOWN
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        fills = _fill_colors(pdf)
+        assert _has_fill(fills, (0x00, 0x77, 0xAA))
+        assert _has_fill(fills, (0xFF, 0x6F, 0x64)), "the accent keeps the shipped color"
+
+    def test_invalid_palette_keeps_every_shipped_color(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "weasyprint-brand:\n  accent: korall\n  tint: 12345\n")
+        markdown = self._MARKDOWN
+        pdf = _render_pdf(markdown, _print_args(markdown))
+        fills = _fill_colors(pdf)
+        assert _has_fill(fills, (0xFF, 0x6F, 0x64))
+        assert _has_fill(fills, (0xFF, 0xFA, 0xF8))
+
+    def test_document_brand_mapping_does_not_override_the_operator(self, tmp_path: Path) -> None:
+        """The palette travels as template variables from the preamble alone."""
+        _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n')
+        markdown = '---\ntitle: T\nweasyprint-brand:\n  accent: "000000"\n---\n\n# Körper\n'
+        args = _print_args(markdown)
+        assert _variables(args)["brand-accent"] == "#0055ff"
+
+
+# The print template's own variable names against the CLI metadata
+
+
+class CliMetadataGuardTest:
+    """A CLI front matter cannot fake the renderer's own template variables.
+
+    Pandoc exposes document metadata to the template under the same names
+    as the renderer's variables, so `cover-page: true` in a front matter
+    would print a cover the switch suppressed, and `brand-accent` would
+    recolor the body. The preparation strips those names before the front
+    matter reaches pandoc. Each render runs through
+    :func:`renderknecht.renderers.weasyprint.render_markdown_weasyprint`,
+    the whole CLI pipeline.
+    """
+
+    def test_front_matter_cannot_print_a_suppressed_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = "---\ntitle: Falschdeckblatt\ntitlepage: false\ncover-page: true\n---\n\n# Körper\n"
+        pages = _page_texts(_render_real(markdown))
+        assert len(pages) == 1, "the fake cover-page variable must not print a cover"
+        assert "Falschdeckblatt" in pages[0]
+
+    def test_front_matter_cannot_set_the_body_brand_colors(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n')
+        markdown = (
+            '---\ntitle: Farbschutz\nbrand-accent: "123456"\nbrand-link: "123456"\n'
+            'brand-tint: "123456"\n---\n\n# Erster Abschnitt\n\nText.\n'
+        )
+        fills = _fill_colors(_render_real(markdown))
+        assert _has_fill(fills, (0x00, 0x55, 0xFF)), "the operator accent"
+        assert not _has_fill(fills, (0x12, 0x34, 0x56)), "no document color reached the render"
+
+    def test_front_matter_cannot_set_the_cover_colors(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, 'titlepage: true\ntitlepage-color: "0a1a2f"\n')
+        markdown = (
+            "---\ntitle: Deckfarbschutz\n"
+            'cover-color: "123456"\n'
+            'cover-rule-color: "123456"\n'
+            'cover-text-color: "123456"\n'
+            "---\n\n# Körper\n"
+        )
+        pdf = _render_real(markdown)
+        pages = _page_texts(pdf)
+        assert len(pages) == 2
+        fills = _fill_colors(pdf)
+        assert _has_fill(fills, (0x0A, 0x1A, 0x2F)), "the operator cover color"
+        assert not _has_fill(fills, (0x12, 0x34, 0x56))
+
+    def test_preparation_strips_the_reserved_names(self) -> None:
+        from renderknecht.util.pandoc_wrapper import RESERVED_PRINT_VARIABLES
+
+        markdown = (
+            "---\ntitle: T\n"
+            "cover-page: true\n"
+            'cover-color: "123456"\n'
+            "cover-rule-color: x\n"
+            "cover-text-color: x\n"
+            "cover-logo-svg: x\n"
+            "footer-logo-svg: x\n"
+            'brand-accent: "123456"\n'
+            "brand-link: x\n"
+            "brand-tint: x\n"
+            "has-title-page: true\n"
+            "---\n\n# x\n"
+        )
+        _, metadata = html.prepare_markdown_html(markdown)
+        assert not set(metadata) & RESERVED_PRINT_VARIABLES
+        assert metadata["title"] == "T"
+
+
+# Operator branding on the web route
+
+
+def test_web_metadata_allowlist_carries_the_cover_switch() -> None:
+    assert "titlepage" in weasyprint_backend.WEB_METADATA_KEYS
+
+
+def test_web_render_ignores_document_branding_values(tmp_path: Path) -> None:
+    """A pad can switch the cover, but it cannot rebrand the render.
+
+    The branding keys of the pad front matter are not on the metadata
+    allowlist, so they never reach pandoc, and the resolver reads the
+    operator's custom preamble alone.
+    """
+    pytest.importorskip("weasyprint")
+    _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n')
+    markdown = (
+        "---\ntitle: Padprobe\n"
+        "titlepage: true\n"
+        "titlepage-color: 123456\n"
+        "titlepage-rule-color: 123456\n"
+        "titlepage-logo: /etc/passwd\n"
+        "weasyprint-brand:\n"
+        '  accent: "123456"\n'
+        '  link: "123456"\n'
+        '  tint: "123456"\n'
+        "---\n\n# Körper\n"
+    )
+    pdf = weasyprint_backend.render_markdown_weasyprint(
+        markdown,
+        allowed_roots=[],
+        raw_html=False,
+        metadata_keys=weasyprint_backend.WEB_METADATA_KEYS,
+        allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS,
+    )
+    fills = _fill_colors(pdf)
+    assert _has_fill(fills, (0x00, 0x55, 0xFF)), "the operator accent"
+    assert not _has_fill(fills, (0x12, 0x34, 0x56)), "no pad color reached the render"
+    # The pad's cover request is honored; the cover stays unbranded.
+    pages = _page_texts(pdf)
+    assert "Padprobe" in pages[0]
+    assert len(pages) == 2
+
+
+def test_web_worker_prints_the_operator_branding(tmp_path: Path) -> None:
+    """The worker resolves the operator preamble for every pad."""
+    pytest.importorskip("weasyprint")
+    logo = tmp_path / "logo.svg"
+    logo.write_text(_SVG_FIXTURE)
+    _write_preamble(
+        tmp_path,
+        "titlepage: true\n"
+        'titlepage-color: "0a1a2f"\n'
+        'titlepage-rule-color: "00b4d8"\n'
+        'titlepage-text-color: "ffffff"\n'
+        f"titlepage-logo: {logo}\n"
+        "weasyprint-brand:\n"
+        '  accent: "0055ff"\n',
+    )
+    process = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "renderknecht.web.weasyprint_worker"],
+        # The cover section needs a title; the pad carries one like any
+        # HedgeDoc pad with front matter would.
+        input=b"---\ntitle: Betriebsdeckblatt\n---\n\n# Pad\n\nHello.\n",
+        capture_output=True,
+        cwd=Path(__file__).resolve().parent.parent,
+        timeout=120,
+    )
+    assert process.returncode == 0, process.stderr.decode()
+    pdf = process.stdout
+    assert pdf.startswith(b"%PDF")
+    fills = _fill_colors(pdf)
+    assert _has_fill(fills, (0x0A, 0x1A, 0x2F)), "the cover background"
+    assert _has_fill(fills, (0x00, 0xB4, 0xD8)), "the cover rule"
+    assert _has_fill(fills, (0x00, 0x55, 0xFF)), "the body accent"
+    # The cover logo rides along as vector art; the pad named no logo. The
+    # fixture's circle carries the odd stroke color (1, 2, 3).
+    assert _rgb((1, 2, 3)) + b" RG" in _stroke_colors(pdf)
+
+
+def _stroke_colors(pdf: bytes) -> set[bytes]:
+    """Return the `RG` stroke operators of the decompressed content streams."""
+    import zlib
+
+    colors: set[bytes] = set()
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL):
+        try:
+            content = zlib.decompress(match.group(1))
+        except zlib.error:
+            continue
+        colors.update(re.findall(rb"[-.\d]+ [-.\d]+ [-.\d]+ RG", content))
+    return colors
+
+
+def test_web_worker_honors_a_pad_cover_request_and_suppression(tmp_path: Path) -> None:
+    """The pad's `titlepage` switch wins over the operator's default."""
+    pytest.importorskip("weasyprint")
+    _write_preamble(tmp_path, "titlepage: true\n")
+    root = Path(__file__).resolve().parent.parent
+
+    def run(pad: bytes) -> list[str]:
+        process = subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "renderknecht.web.weasyprint_worker"],
+            input=pad,
+            capture_output=True,
+            cwd=root,
+            timeout=120,
+        )
+        assert process.returncode == 0, process.stderr.decode()
+        return _page_texts(process.stdout)
+
+    assert len(run(b"---\ntitle: Betriebstitel\n---\n\n# Pad\n")) == 2
+    pages = run(b"---\ntitle: Betriebstitel\ntitlepage: false\n---\n\n# Pad\n")
+    assert len(pages) == 1
+    assert "Betriebstitel" in pages[0]
+
+
+def test_cover_settings_defaults_defer_to_the_legacy_block() -> None:
+    """The default state decides nothing; the filter then owns the cover."""
+    assert CoverSettings() == CoverSettings(switch=None)
+    args = determine_pandoc_print_arguments({}, cover=CoverSettings())
+    assert "cover-page" not in _variables(args)
+    assert "--metadata" not in args

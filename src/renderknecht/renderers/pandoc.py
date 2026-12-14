@@ -912,6 +912,47 @@ def embed_diagrams(markdown: str, tmp_files: TemporaryFiles) -> str:
     return diagram_fence_pattern().sub(replace, markdown)
 
 
+#: The shared cover switch of both PDF backends. A document sets it as an
+#: explicit YAML Boolean in its front matter; an operator sets it in a
+#: custom preamble. The LaTeX cover keys carry the `titlepage-` prefix, so
+#: the plain key belongs to the switch alone.
+TITLEPAGE_KEY = "titlepage"
+
+
+def load_preamble_source() -> tuple[dict[str, Any], Path | None]:
+    """Return the preamble metadata together with the file it came from.
+
+    Priority: PREAMBLE_YAML > RESOURCES_DIR > XDG config > bundled default.
+    A relative `titlepage-logo` in the preamble resolves against the preamble
+    file's directory.
+
+    The source path tells the two apart. The bundled preamble carries
+    defaults that only the LaTeX path consumes (`titlepage: true`, the
+    `titlepage-*` cover colors); the WeasyPrint print path treats them as
+    unset, so existing PDFs keep their page count and their look. A caller
+    that must honor operator settings therefore applies them only when the
+    path is not None.
+
+    :returns: Tuple of the preamble metadata and its file path. The path is
+        None when the bundled preamble is in effect. The metadata is empty
+        when no preamble file exists or it parses to None (for example
+        `PREAMBLE_YAML=/dev/null`).
+    """
+    preamble_path = _resolve_resource("PREAMBLE_YAML", "preamble.yaml")
+    if preamble_path:
+        with preamble_path.open(mode="r") as fh:
+            preamble_data: util_yaml.YAMLMetadata = yaml.load(fh, Loader=SafeLoader)
+        if preamble_data and "titlepage-logo" in preamble_data:
+            logo = preamble_data["titlepage-logo"]
+            if not Path(logo).is_absolute():
+                preamble_data["titlepage-logo"] = str(preamble_path.parent / logo)
+        return preamble_data or {}, preamble_path
+    preamble_data = yaml.safe_load((_RESOURCES / "preamble.yaml").read_text())
+    if preamble_data and "titlepage-logo" in preamble_data:
+        preamble_data["titlepage-logo"] = str(_resource_path(preamble_data["titlepage-logo"]))
+    return preamble_data or {}, None
+
+
 def load_preamble() -> dict[str, Any]:
     """Return the preamble metadata, resolved like the PDF path resolves it.
 
@@ -922,19 +963,85 @@ def load_preamble() -> dict[str, Any]:
     :returns: The preamble metadata. Empty when no preamble file exists or it
         parses to None (for example `PREAMBLE_YAML=/dev/null`).
     """
-    preamble_path = _resolve_resource("PREAMBLE_YAML", "preamble.yaml")
-    if preamble_path:
-        with preamble_path.open(mode="r") as fh:
-            preamble_data: util_yaml.YAMLMetadata = yaml.load(fh, Loader=SafeLoader)
-        if preamble_data and "titlepage-logo" in preamble_data:
-            logo = preamble_data["titlepage-logo"]
-            if not Path(logo).is_absolute():
-                preamble_data["titlepage-logo"] = str(preamble_path.parent / logo)
-    else:
-        preamble_data = yaml.safe_load((_RESOURCES / "preamble.yaml").read_text())
-        if preamble_data and "titlepage-logo" in preamble_data:
-            preamble_data["titlepage-logo"] = str(_resource_path(preamble_data["titlepage-logo"]))
-    return preamble_data or {}
+    return load_preamble_source()[0]
+
+
+def explicit_bool(value: object) -> bool | None:
+    """Return the value as a Boolean, or None when it is not one.
+
+    The cover switch accepts a YAML Boolean only. A missing key and a value
+    of another type (a string such as `"yes"`, a number) both come back as
+    None, so the caller treats them as "not set" and consults the next
+    source of the precedence chain.
+
+    :param value: A value from parsed YAML metadata.
+    :returns: The Boolean, or None.
+    """
+    return value if isinstance(value, bool) else None
+
+
+def resolve_cover_switch(document: object, preamble: object) -> bool | None:
+    """Resolve the explicit Boolean levels of the shared cover switch.
+
+    The precedence is, from strongest to weakest:
+
+    1. An explicit YAML Boolean in the document front matter.
+    2. An explicit YAML Boolean in the operator's custom preamble.
+    3. The legacy `::: title-page` block of the document body.
+
+    This function decides the first two levels and returns None when both
+    are unset, so the caller leaves the cover to the legacy level. Pandoc
+    parses the blocks of the document, and the premium filter
+    (resources/premium.lua) owns that level: it consumes every
+    `::: title-page` div and raises the template's `cover-page` flag only
+    when no explicit `titlepage` Boolean applies. The filter sees Pandoc's
+    parsed blocks, so a fence quoted inside a code example never prints a
+    cover, and the bracketed `::: {.title-page}` form and a longer fence
+    such as `:::: title-page` count like the plain form. To keep the
+    filter's deference working, the argument builder carries a resolved
+    Boolean back into the `titlepage` metadata when one of the two levels
+    above decided.
+
+    The bundled preamble's `titlepage: true` never reaches this function:
+    the print path strips the key from the bundled preamble, because a
+    bundled default must not add a cover page to existing PDFs.
+
+    :param document: The document's `titlepage` value, or None when unset.
+    :param preamble: The custom preamble's `titlepage` value, or None when
+        unset or when only the bundled preamble is in effect.
+    :returns: True or False when an explicit Boolean decides the cover,
+        None when the legacy block decides.
+    """
+    document_switch = explicit_bool(document)
+    if document_switch is not None:
+        return document_switch
+    return explicit_bool(preamble)
+
+
+#: Six hexadecimal digits with an optional leading `#`: the color notation
+#: the LaTeX cover keys use. The pattern accepts nothing else, because the
+#: normalized value is put into CSS without further quoting.
+_HEX_COLOR = re.compile(r"#?([0-9a-fA-F]{6})")
+
+
+def normalize_hex_color(value: object) -> str | None:
+    """Normalize a color to the `#rrggbb` notation of the stylesheets.
+
+    The operator writes colors as six hexadecimal digits with an optional
+    leading `#`, the notation the LaTeX cover keys use. The normalized value
+    is safe to put into a stylesheet without quoting: the pattern cannot
+    carry a character that ends a CSS rule.
+
+    :param value: A color value from parsed YAML metadata.
+    :returns: The color as `#rrggbb` in lowercase, or None when the value is
+        missing or not a six-digit color. None means "keep the current
+        color" for the caller.
+    """
+    if not isinstance(value, str):
+        return None
+    if match := _HEX_COLOR.fullmatch(value.strip()):
+        return f"#{match.group(1).lower()}"
+    return None
 
 
 #: The YAML front matter at the very start of a document.

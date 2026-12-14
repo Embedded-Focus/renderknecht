@@ -42,7 +42,7 @@ from urllib.request import url2pathname
 
 import yaml
 
-from ..util.pandoc_wrapper import determine_pandoc_print_arguments
+from ..util.pandoc_wrapper import CoverSettings, determine_pandoc_print_arguments
 from . import html, pandoc
 
 #: How many times mmdc scales the Mermaid PNG beyond its nominal pixel size.
@@ -58,6 +58,12 @@ MERMAID_PRINT_SCALE = 2
 #: the print path: the web render drops it with the rest of the unapproved
 #: metadata, and the LaTeX path keeps its own diagram look.
 MERMAID_BRAND_KEY = "mermaid-brand"
+
+#: The operator-only preamble mapping with the body brand colors
+#: (`accent`, `link`, `tint`). The mapping is read from the operator's
+#: custom preamble alone: a document or a web pad cannot recolor the body,
+#: so one deployment prints one brand.
+BRAND_KEY = "weasyprint-brand"
 
 #: Environment variable that tells the premium pandoc filter to run under
 #: the web policy. The web render sets it for its pandoc run; the filter
@@ -328,14 +334,84 @@ def base_url() -> Path:
     return Path(os.environ["WORK_DIR"]) if "WORK_DIR" in os.environ else Path.cwd()
 
 
+def resolve_cover_settings(metadata: dict) -> CoverSettings:
+    """Resolve the explicit levels of the shared cover switch and the operator's cover branding.
+
+    The switch follows the order of :func:`renderknecht.renderers.pandoc.
+    resolve_cover_switch`: this function decides the document's explicit
+    Boolean and the custom preamble's. When neither applies, the switch
+    stays None and the premium filter decides from the legacy
+    `::: title-page` blocks during the pandoc run, on Pandoc's parsed
+    blocks. The argument builder carries a resolved Boolean back into the
+    `titlepage` metadata, so the filter defers whenever this function
+    decided.
+
+    The cover colors and the logo are operator settings: they are read from
+    the custom preamble alone, never from the document, so a pad cannot
+    recolor or rebrand a cover. They travel as variables whenever a custom
+    preamble carries them, because the cover can still come from a legacy
+    block after this function returns. An invalid or missing color keeps
+    the current stylesheet color for that property.
+
+    :param metadata: The prepared metadata of the render; its `titlepage`
+        value is the document's own switch value.
+    :returns: The cover state for :func:`determine_pandoc_print_arguments`.
+    """
+    preamble, preamble_path = pandoc.load_preamble_source()
+    is_custom = preamble_path is not None
+    document_switch = pandoc.explicit_bool(metadata.get(pandoc.TITLEPAGE_KEY))
+    preamble_switch = pandoc.explicit_bool(preamble.get(pandoc.TITLEPAGE_KEY)) if is_custom else None
+    switch = pandoc.resolve_cover_switch(document_switch, preamble_switch)
+    if is_custom:
+        color = pandoc.normalize_hex_color(preamble.get("titlepage-color"))
+        rule_color = pandoc.normalize_hex_color(preamble.get("titlepage-rule-color"))
+        text_color = pandoc.normalize_hex_color(preamble.get("titlepage-text-color"))
+        logo = preamble.get("titlepage-logo")
+        logo_path = Path(logo) if isinstance(logo, str) and logo else None
+    else:
+        color = rule_color = text_color = logo_path = None
+    return CoverSettings(
+        switch=switch, color=color, rule_color=rule_color, text_color=text_color, logo_path=logo_path
+    )
+
+
+def resolve_brand_palette(preamble: dict) -> dict[str, str]:
+    """Read the operator's body brand colors from a custom preamble.
+
+    The `weasyprint-brand` mapping carries the three body colors: `accent`
+    for the accent marks (heading rules, quote bars, KPI edges), `link` for
+    the body links, and `tint` for the tinted backgrounds (code panels,
+    quotes, zebra rows). Each color goes through the same validation as the
+    cover colors; an omitted or invalid key is left out, and the caller
+    keeps the shipped color for it.
+
+    :param preamble: The operator's custom preamble. The caller must not
+        pass the bundled preamble: its defaults belong to the shipped look,
+        and the bundled file carries no `weasyprint-brand` mapping.
+    :returns: Map with the valid keys of the mapping, each normalized to
+        `#rrggbb`. Empty when the preamble sets no valid color.
+    """
+    brand = preamble.get(BRAND_KEY)
+    if not isinstance(brand, dict):
+        return {}
+    palette: dict[str, str] = {}
+    for key in ("accent", "link", "tint"):
+        if color := pandoc.normalize_hex_color(brand.get(key)):
+            palette[key] = color
+    return palette
+
+
 #: Front-matter keys that the untrusted web render passes to pandoc. The
 #: web route hands a pad to pandoc, and pandoc or citeproc would read any
 #: file that a metadata key names (`bibliography`, `csl`) or print any LaTeX
 #: a key carries (`header-includes`). The web render therefore passes only
 #: the keys the print path supports: the title block, the language, inline
 #: citation data and the `pandoc-options` switches (`toc`, `crossref`).
-#: Metadata outside this list never reaches pandoc. A CLI render passes
-#: everything, because its input comes from the local user.
+#: `titlepage` joins them as the one cover setting a pad may make: the pad
+#: can request or suppress a cover, but the cover colors and the logo stay
+#: with the operator's custom preamble. Metadata outside this list never
+#: reaches pandoc. A CLI render passes everything, because its input comes
+#: from the local user.
 WEB_METADATA_KEYS = frozenset(
     {
         "title",
@@ -343,6 +419,7 @@ WEB_METADATA_KEYS = frozenset(
         "author",
         "date",
         "lang",
+        "titlepage",
         "references",
         "link-citations",
         "reference-section-title",
@@ -399,6 +476,15 @@ def render_markdown_weasyprint(
     leaves pandoc as MathML, which WeasyPrint does not lay out; render such
     documents with the LaTeX backend.
 
+    The cover follows the shared `titlepage` switch: the document's explicit
+    Boolean wins over the operator's custom preamble, which wins over the
+    legacy `::: title-page` block. The bundled preamble's `titlepage: true`
+    counts as unset here, so existing renders keep their page count. The
+    cover colors and the cover logo come from the operator's custom preamble
+    alone; the body brand colors (`weasyprint-brand`) do the same. The
+    render strips the print template's own variable names from the metadata,
+    so a CLI front matter cannot fake an operator setting.
+
     :param markdown: Markdown document.
     :param allowed_roots: Directories a local image may sit under, or None
         to allow every local file. The web render restricts this to the
@@ -439,6 +525,16 @@ def render_markdown_weasyprint(
 
     if upload_root is not None:
         markdown = embed_upload_images(markdown, upload_root)
+    # The cover switch and the operator branding are resolved before the
+    # diagrams are embedded. The metadata preparation strips the plain
+    # `titlepage` key from the preamble, so the merged metadata carries the
+    # document's switch value alone; the preamble's own value is consulted
+    # at the preamble level in resolve_cover_settings. The bundled
+    # `titlepage: true` therefore counts as unset on this path, and existing
+    # renders without a cover request keep their page count. When no
+    # Boolean decides, the premium filter raises the cover flag for the
+    # legacy `::: title-page` blocks it consumes from the parsed document.
+    preamble, preamble_path = pandoc.load_preamble_source()
     metadata_file: Path | None = None
     if metadata_keys is None:
         markdown, metadata = html.prepare_markdown_html(markdown)
@@ -452,13 +548,23 @@ def render_markdown_weasyprint(
         assert match is not None  # prepare_markdown_html guarantees a block
         markdown = markdown[match.end() :]
         metadata_file = _approved_metadata_file(metadata, metadata_dir)
+    cover = resolve_cover_settings(metadata)
+    # The body brand colors are an operator setting: a custom preamble only,
+    # so the bundled preamble contributes nothing.
+    brand_palette = resolve_brand_palette(preamble) if preamble_path is not None else {}
     markdown = embed_diagrams_weasyprint(
         markdown, allowed_tools=allowed_tools, brand=bool(metadata.get(MERMAID_BRAND_KEY))
     )
     markdown = pandoc.append_references(markdown, metadata)
 
     try:
-        command = determine_pandoc_print_arguments(metadata, raw_html=raw_html, metadata_file=metadata_file)
+        command = determine_pandoc_print_arguments(
+            metadata,
+            raw_html=raw_html,
+            metadata_file=metadata_file,
+            cover=cover,
+            brand_palette=brand_palette,
+        )
         # The web policy flag tells the premium filter to strip the
         # attributes of untrusted divs and spans. The CLI render keeps them.
         env = dict(os.environ)

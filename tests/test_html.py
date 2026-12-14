@@ -166,12 +166,16 @@ def test_prepare_markdown_html_drops_latex_metadata() -> None:
     markdown, metadata = html.prepare_markdown_html(DOCUMENT)
 
     assert "usepackage" not in markdown
-    assert "titlepage" not in markdown
+    assert "titlepage-logo" not in markdown
     assert "fontfamily" not in markdown
     assert metadata["title"] == "Test document"
     assert metadata["lang"] == "de-AT"
     assert "header-includes" not in metadata
     assert "pandoc-latex-environment" not in metadata
+    # The plain `titlepage` key is not LaTeX-only: it is the shared cover
+    # switch of the WeasyPrint print path, which reads the document's own
+    # value from the merged metadata. The HTML export carries it unused.
+    assert metadata["titlepage"] is True
 
 
 def test_prepare_markdown_html_keeps_body_intact_without_front_matter() -> None:
@@ -227,7 +231,25 @@ def test_prepare_markdown_html_drops_preamble_latex_keys() -> None:
 
     assert "header-includes" not in metadata
     assert "fontfamily" not in metadata
+    # The preamble's own `titlepage` value is stripped from the merge: it is
+    # the cover switch, and a preamble default must not read as the
+    # document's choice.
     assert not any(key.startswith("titlepage") for key in metadata)
+
+
+def test_prepare_markdown_html_keeps_the_document_cover_switch(
+    tmp_path: Path,
+) -> None:
+    """A document-level `titlepage` survives the merge; a preamble-level one does not."""
+    preamble = tmp_path / "preamble.yaml"
+    preamble.write_text("titlepage: true\n")
+    os.environ["PREAMBLE_YAML"] = str(preamble)
+
+    _, metadata = html.prepare_markdown_html("---\ntitle: x\ntitlepage: false\n---\n")
+    assert metadata["titlepage"] is False
+
+    _, metadata = html.prepare_markdown_html("---\ntitle: x\n---\n")
+    assert "titlepage" not in metadata
 
 
 def test_prepare_markdown_html_defaults_to_linked_citations() -> None:

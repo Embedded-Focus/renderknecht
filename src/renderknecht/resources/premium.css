@@ -8,7 +8,12 @@
  *
  * The palette and type match print.css: ink #242424, coral #ff6f64, muted
  * olive #7c7b6f, pale tint #fffaf8, Raleway, and the packaged monospace
- * font for code. Keep every color and font in sync with print.css.
+ * font for code. The accent and tint colors are read through the brand
+ * custom properties that print.css declares on :root, so the operator's
+ * `weasyprint-brand` mapping recolors these components together with the
+ * base rules; the fallbacks name the shipped palette. Keep every color and
+ * font in sync with print.css. The dedicated cover keeps its own keys
+ * (`titlepage-*` colors) and does not read this palette.
  *
  * The filter owns the markup of each component, so every selector below
  * names the class that the filter writes. A component whose class appears
@@ -30,10 +35,10 @@
   padding: 0.1em 0 0.1em 0.8em;
 }
 .note { border-left: 2pt solid #242424; }
-.tip { border-left: 2pt solid #ff6f64; }
+.tip { border-left: 2pt solid var(--brand-accent); }
 .warning {
   border-left: 2pt solid #7c7b6f;
-  background: #fffaf8;
+  background: var(--brand-tint);
   padding: 0.4em 0.8em;
 }
 .danger,
@@ -57,13 +62,13 @@
 
 /* The pull quote is the visual anchor of a page: large, bold, coral. */
 .pullquote {
-  border-left: 3pt solid #ff6f64;
+  border-left: 3pt solid var(--brand-accent);
   margin: 1.1em 0;
   padding: 0.2em 0 0.2em 0.8em;
   font-size: 16pt;
   line-height: 1.35;
   font-weight: 600;
-  color: #ff6f64;
+  color: var(--brand-accent);
 }
 
 /* The highlights are boxed statements, stronger than a callout. The accent
@@ -71,13 +76,13 @@
 .highlight,
 .highlight-accent {
   border: 1pt solid #7c7b6f;
-  background: #fffaf8;
+  background: var(--brand-tint);
   border-radius: 2pt;
   margin: 1em 0;
   padding: 0.6em 0.9em;
   break-inside: avoid;
 }
-.highlight-accent { border-color: #ff6f64; }
+.highlight-accent { border-color: var(--brand-accent); }
 
 /* ---------- Sidebar ------------------------------------------------------ */
 
@@ -88,8 +93,8 @@
   width: 42mm;
   margin: 0.2em 0 0.8em 1em;
   padding: 0.6em 0.8em;
-  background: #fffaf8;
-  border-top: 2pt solid #ff6f64;
+  background: var(--brand-tint);
+  border-top: 2pt solid var(--brand-accent);
   font-size: 9pt;
   line-height: 1.45;
   break-inside: avoid;
@@ -104,7 +109,7 @@
   color: #7c7b6f;
   margin: 0.3em 0 1em 0;
   padding-top: 3pt;
-  border-top: 0.5pt solid #ff6f64;
+  border-top: 0.5pt solid var(--brand-accent);
 }
 
 /* The fine print is quieter than the caption: smaller, no rule. */
@@ -127,7 +132,7 @@
 }
 .kpi {
   flex: 1 1 30mm;
-  border-left: 2pt solid #ff6f64;
+  border-left: 2pt solid var(--brand-accent);
   padding-left: 6pt;
   break-inside: avoid;
 }
@@ -183,7 +188,7 @@
   padding-top: 0.1em;
 }
 .formula .term-result > :first-child {
-  border-bottom: 1.5pt solid #ff6f64;
+  border-bottom: 1.5pt solid var(--brand-accent);
   padding-bottom: 3pt;
   display: inline-block;
 }
@@ -472,6 +477,6 @@ div.task-list ul {
   text-decoration: line-through;
 }
 .task-done::before {
-  background: #ff6f64;
-  border-color: #ff6f64;
+  background: var(--brand-accent);
+  border-color: var(--brand-accent);
 }

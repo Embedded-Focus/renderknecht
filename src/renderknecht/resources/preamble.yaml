@@ -1,8 +1,15 @@
 date: today
+# The LaTeX cover keys below brand the Eisvogel cover. The WeasyPrint print
+# path treats these bundled values as unset: it keeps its own shipped cover
+# look, and a deployment brands that look through a custom preamble only.
+# See resolve_cover_settings in renderers/weasyprint.py.
 titlepage-color: ffffff
 titlepage-logo: logo.pdf
 titlepage-rule-color: "f25c05"
 titlepage-text-color: "010326"
+# Cover default of the LaTeX backend. The WeasyPrint print path counts this
+# bundled value as unset, so existing PDFs keep their page count. A document
+# or a custom preamble can set `titlepage` explicitly for both backends.
 titlepage: true
 colorlinks: true
 # Turn in-text citation markers such as [1] into links to their bibliography

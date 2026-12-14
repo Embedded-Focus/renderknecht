@@ -134,8 +134,8 @@ renderknecht-wrapper --format html < examples/rendering-reference.md > reference
 The WeasyPrint backend also carries premium layout components: callouts,
 KPI grids, formula strips, columns, floating sidebars,
 signature blocks, cover-bottom blocks, page breaks, and landscape
-sections. It also offers a dedicated title page: put `::: title-page`
-into the document to print the front-matter title, subtitle, authors,
+sections. It also offers a dedicated title page: set `titlepage: true` in
+the front matter to print the front-matter title, subtitle, authors,
 and date on a cover page of its own, without a footer. The [premium
 component example](examples/premium-components.md) shows every component
 with original content:
@@ -204,8 +204,94 @@ The logo is a deployment asset, not document content. Every render of one
 deployment shares the same file, and a document or a web pad cannot name a
 logo of its own. The print path embeds the file as a data URL, so the
 artwork stays vector in the PDF and the web asset policy stays untouched.
-The dedicated title page prints the same logo above the date when the
-document carries a `::: title-page` block.
+The cover prints the same logo above the date when the preamble names no
+cover logo of its own (see "Operator branding for the WeasyPrint PDFs").
+
+### The cover page of the WeasyPrint PDFs
+
+A document prints a dedicated cover page when one source asks for it. The
+cover carries the title, the subtitle, the authors, and the date, and it
+prints no footer. Without a cover request, the document keeps the inline
+title block on the first page. The sources are, from strongest to weakest:
+
+1. `titlepage: true` or `titlepage: false` in the document front matter.
+2. `titlepage: true` or `titlepage: false` in the operator's custom
+   preamble.
+3. The legacy `::: title-page` block in the document body.
+
+An explicit `false` at the first two levels suppresses the cover, so a
+document can opt out of an operator default, and an operator can opt out
+of the legacy block. The switch accepts a YAML Boolean only. A document
+that carries the legacy block and an explicit `false` gets no cover, and
+the block leaves the page either way, so at most one cover prints.
+
+The bundled preamble carries `titlepage: true` for the LaTeX backend. The
+WeasyPrint backend treats that bundled value as unset, so existing PDFs
+keep their page count. A custom preamble changes the default for the
+WeasyPrint backend.
+
+### Operator branding for the WeasyPrint PDFs
+
+The LaTeX cover keys of the preamble also brand the WeasyPrint PDFs. Put
+the keys into your `~/.config/renderknecht/preamble.yaml`:
+
+```yaml
+titlepage: true
+titlepage-color: "0a1a2f"
+titlepage-rule-color: "00b4d8"
+titlepage-text-color: "ffffff"
+titlepage-logo: logo.pdf
+weasyprint-brand:
+  accent: "0055ff"
+  link: "0077aa"
+  tint: "eef7ff"
+```
+
+The colors are six hexadecimal digits with an optional leading `#`. A
+missing or invalid color keeps the shipped color for that property.
+
+`titlepage-color` fills the cover page, `titlepage-rule-color` colors the
+rule above the title group, and `titlepage-text-color` colors the cover
+text. `titlepage-logo` names the logo of the cover. The path can point to
+an SVG file directly, or to a PDF file. For a PDF file, the print path
+looks for the sibling SVG with the same base name
+(`logo.pdf` to `logo.svg`), because
+the LaTeX cover prints the PDF and the print path needs the SVG. A
+relative path resolves against the directory of the preamble. When no
+cover SVG is available, the cover prints the footer logo.
+
+`weasyprint-brand` recolors the body of the WeasyPrint PDFs. `accent`
+colors the accent marks: the rules above headings, the quote bars, the
+KPI edges, and the pull quotes. `link` colors the body links. `tint`
+fills the tinted backgrounds: the code panels, the quotes, and the zebra
+table rows. Mermaid diagram colors and code colors stay outside this
+mapping.
+
+The branding keys are operator settings. A document can set the
+`titlepage` switch, but a document or a web pad cannot select a logo,
+set a branding color, or pass CSS to the template.
+
+### Branding in the web service
+
+The web service reads the same resource directory as the wrapper. Mount
+your resource directory read-only into the renderknecht container, and
+set `RESOURCES_DIR` in a Compose override file:
+
+```yaml
+# compose.override.yaml
+services:
+  renderknecht:
+    environment:
+      RESOURCES_DIR: /resources
+    volumes:
+      - ./renderknecht-resources:/resources:ro
+```
+
+Put `preamble.yaml`, the logo files, and the optional `footer-logo.svg`
+into `./renderknecht-resources/`. The web worker keeps its asset policy:
+a pad loads images from the uploads volume only, and the logos and colors
+come from the mounted directory. A pad can request or suppress a cover
+with `titlepage` in its front matter, but it cannot brand the render.
 
 ### Premium layout components of the WeasyPrint PDFs
 
@@ -224,7 +310,10 @@ The front-matter key `mermaid-brand: true` renders Mermaid diagrams in the
 print palette.
 
 The components are print-only: the LaTeX backend and the HTML export show
-their content in plain form. The web render supports the fenced divs but
+their content in plain form. The `title-page` block is the legacy way to
+ask for a cover; the `titlepage` switch (see "The cover page of the
+WeasyPrint PDFs") decides, and an explicit `false` wins over the block.
+The web render supports the fenced divs but
 not the comment markers, because raw HTML never passes the web route; it
 also strips div and span attributes that a pad carries. The [premium
 component example](examples/premium-components.md) demonstrates every
@@ -371,12 +460,16 @@ The wrapper mounts that directory read-only into the container automatically.
 
 ```
 ~/.config/renderknecht/
-├── preamble.yaml   # LaTeX/pandoc front-matter defaults
+├── preamble.yaml   # front-matter defaults and operator branding
 ├── authors.yaml    # short name → display name mapping
-└── logo.pdf        # referenced via titlepage-logo in front matter
+├── footer-logo.svg # optional SVG logo in the running footer
+└── logo.pdf        # cover logo, referenced via titlepage-logo
 ```
 
-Any file present there takes priority over the bundled defaults.
+Any file present there takes priority over the bundled defaults. A
+`titlepage-logo` that names a PDF needs a sibling SVG with the same base
+name for the WeasyPrint cover (see "Operator branding for the WeasyPrint
+PDFs").
 
 ## Markdown front matter
 
@@ -390,11 +483,17 @@ title: My Document
 author:
   - rainer
 date: 2026-03-06
-titlepage-logo: logo.pdf
 ---
 ```
 
 Authors listed in `authors.yaml` are expanded to their full display names automatically.
+
+The shared cover switch is one document setting that works on both PDF
+backends. Put `titlepage: true` or `titlepage: false` into the front
+matter to print or suppress a cover page. The LaTeX cover keys
+(`titlepage-logo`, `titlepage-color`, and the rest) are preamble and
+LaTeX settings; the WeasyPrint print path reads them from the operator's
+preamble only (see "Operator branding for the WeasyPrint PDFs").
 
 ### Citation links
 
