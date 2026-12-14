@@ -18,7 +18,6 @@ checks reuse the content-stream helpers of
 the dependencies.
 """
 
-import base64
 import os
 import re
 import subprocess
@@ -31,6 +30,8 @@ import pytest
 from renderknecht.renderers import html, pandoc
 from renderknecht.renderers import weasyprint as weasyprint_backend
 from renderknecht.util.pandoc_wrapper import (
+    COVER_LOGO_PLACEHOLDER,
+    FOOTER_LOGO_PLACEHOLDER,
     CoverSettings,
     determine_pandoc_print_arguments,
     resolve_cover_logo,
@@ -427,7 +428,21 @@ class CoverLogoTest:
         assert resolve_cover_logo(tmp_path / "art.png") is None, "not a vector format"
         assert resolve_cover_logo(None) is None
 
-    def test_cover_arguments_embed_the_operator_logo_as_svg_data_url(self, tmp_path: Path) -> None:
+    def test_resolve_cover_logo_rejects_a_malformed_svg(self, tmp_path: Path) -> None:
+        """An existing `.svg` file counts only when it parses as SVG."""
+        broken = tmp_path / "broken.svg"
+        broken.write_text("<svg><unclosed>")
+        assert resolve_cover_logo(broken) is None
+        (tmp_path / "logo.pdf").write_bytes(b"%PDF-1.4\n")
+        assert resolve_cover_logo(tmp_path / "logo.pdf") is None, "broken sibling SVG"
+
+    def test_resolve_footer_logo_rejects_a_malformed_svg(self, tmp_path: Path) -> None:
+        broken = tmp_path / "footer-logo.svg"
+        broken.write_text("not svg at all")
+        os.environ["FOOTER_LOGO_SVG"] = str(broken)
+        assert resolve_footer_logo() is None
+
+    def test_cover_arguments_carry_the_placeholder_token(self, tmp_path: Path) -> None:
         logo = tmp_path / "logo.svg"
         logo.write_text(_SVG_FIXTURE)
         _bundled_environment(tmp_path)
@@ -439,9 +454,9 @@ class CoverLogoTest:
         _write_preamble(tmp_path, "titlepage: true\ntitlepage-logo: logo.svg\n")
         args = _print_args("---\ntitle: T\n---\n\n# Körper\n")
         variables = _variables(args)
-        scheme, _, encoded = variables["cover-logo-svg"].partition(",")
-        assert scheme == "data:image/svg+xml;base64"
-        assert base64.b64decode(encoded) == _SVG_FIXTURE.encode()
+        # The builder carries a token; the renderer injects the data URL
+        # after the pandoc run (see the rendered-cover test below).
+        assert variables["cover-logo-svg"] == COVER_LOGO_PLACEHOLDER
 
     def test_cover_logo_falls_back_to_the_footer_logo(self, tmp_path: Path) -> None:
         footer = tmp_path / "footer-logo.svg"
@@ -451,12 +466,11 @@ class CoverLogoTest:
         _write_preamble(tmp_path, "titlepage: true\ntitlepage-logo: logo.pdf\n")
         markdown = "---\ntitle: T\n---\n\n# Körper\n"
         variables = _variables(_print_args(markdown))
-        scheme, _, encoded = variables["cover-logo-svg"].partition(",")
-        assert scheme == "data:image/svg+xml;base64"
-        assert base64.b64decode(encoded) == _SVG_FIXTURE.encode(), "the footer fallback"
-        # The footer logo keeps its own control and its own variable.
+        # Both slots resolve the same fallback artwork.
+        assert variables["cover-logo-svg"] == COVER_LOGO_PLACEHOLDER
+        assert variables["footer-logo-svg"] == FOOTER_LOGO_PLACEHOLDER
+        # The footer logo keeps its own control.
         assert resolve_footer_logo() == footer
-        assert base64.b64decode(variables["footer-logo-svg"].partition(",")[2]) == _SVG_FIXTURE.encode()
 
     def test_cover_without_a_logo_source_prints_no_logo_variable(self, tmp_path: Path) -> None:
         _write_preamble(tmp_path, "titlepage: true\n")
@@ -475,10 +489,7 @@ class CoverLogoTest:
         logo = tmp_path / "cover.svg"
         logo.write_text(_SVG_FIXTURE)
         markdown = "---\ntitle: T\ntitlepage: true\ntitlepage-logo: cover.svg\n---\n\n# Körper\n"
-        variables = _variables(_print_args(markdown))
-        scheme, _, encoded = variables["cover-logo-svg"].partition(",")
-        assert scheme == "data:image/svg+xml;base64"
-        assert base64.b64decode(encoded) == _SVG_FIXTURE.encode()
+        assert _variables(_print_args(markdown))["cover-logo-svg"] == COVER_LOGO_PLACEHOLDER
 
     def test_rendered_cover_carries_the_logo_as_vector_art(self, tmp_path: Path) -> None:
         """The cover logo becomes vector paths, like the footer logo."""
@@ -853,6 +864,76 @@ class DocumentCoverFormattingTest:
         strokes = pdf_stroke_colors(self._render(tmp_path, preamble, front))
         assert _rgb(_OP_LOGO_RGB) + b" RG" in strokes
         assert _rgb(_DOC_LOGO_RGB) + b" RG" not in strokes
+
+    def test_malformed_document_svg_falls_back_to_the_operator(self, tmp_path: Path) -> None:
+        """A broken document SVG cannot hide the configured fallback.
+
+        The resolver accepts an existing `.svg` file only when it parses
+        as SVG, so a malformed document logo falls through to the
+        operator's cover logo.
+        """
+        pytest.importorskip("weasyprint")
+        (tmp_path / "operator.svg").write_text(_svg_with_stroke(_OP_LOGO_RGB))
+        preamble = "titlepage: true\ntitlepage-logo: operator.svg\n"
+        front = "titlepage: true\ntitlepage-logo: broken.svg\n"
+        (tmp_path / "broken.svg").write_text("<svg><unclosed>")
+        strokes = pdf_stroke_colors(self._render(tmp_path, preamble, front))
+        assert _rgb(_OP_LOGO_RGB) + b" RG" in strokes, "the operator logo prints"
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" not in strokes
+        # The render itself succeeds; no blank box aborts it.
+        assert _page_texts(self._render(tmp_path, preamble, front))
+
+    def test_malformed_document_logo_without_a_fallback_renders_without_logo(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: true\n")
+        os.environ["WORK_DIR"] = str(tmp_path)
+        (tmp_path / "broken.svg").write_text("<not svg")
+        markdown = "---\ntitle: Ohnelogo\ntitlepage: true\ntitlepage-logo: broken.svg\n---\n\n# Körper\n"
+        pdf = _render_real(markdown)
+        assert pdf.startswith(b"%PDF")
+        assert b"/Subtype /Image" not in pdf
+
+    def test_large_document_logo_does_not_abort_the_render(self, tmp_path: Path) -> None:
+        """A big SVG rides after the pandoc run, not on the command line.
+
+        Linux caps one process argument at about 128 KiB, and a 110 KiB
+        SVG encodes to more than that. The builder therefore puts only a
+        short placeholder on the pandoc command line, and the renderer
+        injects the data URL afterwards.
+        """
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: true\n")
+        os.environ["WORK_DIR"] = str(tmp_path)
+        # The filler rides in an XML comment (no `--` inside), so the file
+        # stays a valid, well-formed SVG far past the argument limit.
+        filler = "x" * 200_000
+        (tmp_path / "big.svg").write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">'
+            f"<!-- {filler} -->"
+            '<circle cx="10" cy="10" r="8" fill="none" stroke="rgb(1,2,3)" stroke-width="2"/></svg>'
+        )
+        markdown = "---\ntitle: Riesigelogo\ntitlepage: true\ntitlepage-logo: big.svg\n---\n\n# Körper\n"
+        pdf = _render_real(markdown)
+        assert pdf.startswith(b"%PDF")
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" in pdf_stroke_colors(pdf), "the artwork reaches the page"
+
+    def test_document_logo_respects_the_renderer_base_dir(self, tmp_path: Path) -> None:
+        """A relative document logo follows the renderer's `base_dir`.
+
+        The renderer resolves one base directory for the document's assets
+        and passes it to the cover resolution, so the logo follows the
+        same base as the images of the document.
+        """
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: true\n")
+        (tmp_path / "relative.svg").write_text(_SVG_FIXTURE)
+        # No WORK_DIR: without the base_dir pass-through, the resolver
+        # would fall back to the current directory and miss the file.
+        pdf = weasyprint_backend.render_markdown_weasyprint(
+            "---\ntitle: Basisprobe\ntitlepage: true\ntitlepage-logo: relative.svg\n---\n\n# Körper\n",
+            base_dir=tmp_path,
+        )
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" in pdf_stroke_colors(pdf)
 
 
 class FooterSwitchTest:

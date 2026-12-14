@@ -42,7 +42,14 @@ from urllib.request import url2pathname
 
 import yaml
 
-from ..util.pandoc_wrapper import CoverSettings, determine_pandoc_print_arguments, resolve_cover_logo
+from ..util.pandoc_wrapper import (
+    COVER_LOGO_PLACEHOLDER,
+    FOOTER_LOGO_PLACEHOLDER,
+    CoverSettings,
+    determine_pandoc_print_arguments,
+    resolve_cover_logo,
+    resolve_print_logos,
+)
 from . import html, pandoc
 
 #: How many times mmdc scales the Mermaid PNG beyond its nominal pixel size.
@@ -325,6 +332,36 @@ def make_url_fetcher(allowed_roots: Sequence[Path] | None) -> UrlFetcher:
     return LocalURLFetcher(roots)
 
 
+def inject_logo_data_urls(html_document: str, cover: CoverSettings) -> str:
+    """Replace the logo placeholders in the pandoc output with data URLs.
+
+    The argument builder puts only short tokens on the pandoc command line
+    (:data:`~renderknecht.util.pandoc_wrapper.FOOTER_LOGO_PLACEHOLDER` and
+    :data:`~renderknecht.util.pandoc_wrapper.COVER_LOGO_PLACEHOLDER`), because
+    the encoded artwork of a real logo can exceed the operating system's
+    per-argument length limit. This function swaps each token for the data
+    URL of its artwork, resolved through the same chain the builder used
+    (:func:`renderknecht.util.pandoc_wrapper.resolve_print_logos`). The
+    template embeds the data URL as an img source, so the artwork stays
+    vector and reachable on every route: the web fetcher allows only the
+    upload root and the bundled resources, not the operator's config
+    directory.
+
+    :param html_document: The pandoc output, stylesheets already injected.
+    :param cover: The resolved cover state of the render.
+    :returns: The HTML with the placeholders replaced. A token without a
+        usable artwork stays in the output, which cannot happen through
+        the builder: it emits a token only when the artwork exists.
+    """
+    for token, logo_path in zip(
+        (FOOTER_LOGO_PLACEHOLDER, COVER_LOGO_PLACEHOLDER), resolve_print_logos(cover), strict=True
+    ):
+        if logo_path is not None:
+            encoded = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+            html_document = html_document.replace(token, f"data:image/svg+xml;base64,{encoded}")
+    return html_document
+
+
 def base_url() -> Path:
     """Return the directory that relative CLI image paths resolve against.
 
@@ -385,7 +422,9 @@ def _document_logo_path(value: object, base_dir: Path) -> Path | None:
     return path if path.is_absolute() else base_dir / path
 
 
-def resolve_cover_settings(metadata: dict, document: dict | None = None) -> CoverSettings:
+def resolve_cover_settings(
+    metadata: dict, document: dict | None = None, *, base_dir: Path | None = None
+) -> CoverSettings:
     """Resolve the cover switch and the cover branding of one print render.
 
     The switch follows the order of :func:`renderknecht.renderers.pandoc.
@@ -419,11 +458,18 @@ def resolve_cover_settings(metadata: dict, document: dict | None = None) -> Cove
         value is the document's own switch value.
     :param document: The leading front matter of the document, or None
         when the route does not accept document branding (the web route).
+    :param base_dir: Directory that a relative document logo resolves
+        against, or None for the working directory of the CLI render
+        (:func:`base_url`). The renderer passes the directory it already
+        resolved for the document's assets, so the logo follows the same
+        base as the images of the document.
     :returns: The cover state for :func:`determine_pandoc_print_arguments`.
     """
     preamble, preamble_path = pandoc.load_preamble_source()
     is_custom = preamble_path is not None
     document = document or {}
+    if base_dir is None:
+        base_dir = base_url()
     document_switch = pandoc.explicit_bool(metadata.get(pandoc.TITLEPAGE_KEY))
     preamble_switch = pandoc.explicit_bool(preamble.get(pandoc.TITLEPAGE_KEY)) if is_custom else None
     switch = pandoc.resolve_cover_switch(document_switch, preamble_switch)
@@ -438,7 +484,7 @@ def resolve_cover_settings(metadata: dict, document: dict | None = None) -> Cove
     rule_color = cover_color("titlepage-rule-color")
     text_color = cover_color("titlepage-text-color")
 
-    document_logo = _document_logo_path(document.get("titlepage-logo"), base_url())
+    document_logo = _document_logo_path(document.get("titlepage-logo"), base_dir)
     if document_logo is not None and resolve_cover_logo(document_logo) is not None:
         logo_path: Path | None = document_logo
     else:
@@ -638,7 +684,7 @@ def render_markdown_weasyprint(
         assert match is not None  # prepare_markdown_html guarantees a block
         markdown = markdown[match.end() :]
         metadata_file = _approved_metadata_file(metadata, metadata_dir)
-    cover = resolve_cover_settings(metadata, document_front)
+    cover = resolve_cover_settings(metadata, document_front, base_dir=base_dir)
     # The body brand colors are an operator setting: a custom preamble only,
     # so the bundled preamble contributes nothing.
     brand_palette = resolve_brand_palette(preamble) if preamble_path is not None else {}
@@ -690,6 +736,7 @@ def render_markdown_weasyprint(
         + "\n"
         + (pandoc._RESOURCES / "premium.css").read_text(),
     )
+    html_document = inject_logo_data_urls(html_document, cover)
     document = weasyprint_module.HTML(
         string=html_document,
         base_url=str(base_dir),

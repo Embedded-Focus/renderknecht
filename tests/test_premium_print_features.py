@@ -10,7 +10,6 @@ place. The PDF checks read the content streams like
 dependencies.
 """
 
-import base64
 import contextlib
 import os
 import re
@@ -23,6 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from renderknecht.util.pandoc_wrapper import (
+    FOOTER_LOGO_PLACEHOLDER,
     determine_pandoc_print_arguments,
     resolve_footer_logo,
 )
@@ -78,14 +78,27 @@ def _run_pandoc(markdown: str, args: list[str]) -> str:
 def _layout_document(markdown: str, args: list[str]) -> Document:
     """Run Pandoc and lay out the document in WeasyPrint.
 
+    The helper mirrors the renderer's pipeline: the logo placeholders of
+    the argument list are swapped for the data URLs after the pandoc run,
+    like :func:`renderknecht.renderers.weasyprint.
+    inject_logo_data_urls` does inside the renderer.
+
     :param markdown: The document source.
     :param args: The pandoc argument list from the argument builder.
     :returns: The laid-out document.
     """
     import weasyprint  # noqa: PLC0415
 
+    from renderknecht.renderers import html as html_renderer
+    from renderknecht.renderers import weasyprint as weasyprint_backend
+
     css = "\n".join(path.read_text() for path in (_PRINT_CSS, _SYNTAX_CSS, _PREMIUM_CSS))
     html = _run_pandoc(markdown, args).replace("/*PRINT-CSS*/", css)
+    _, metadata = html_renderer.prepare_markdown_html(markdown)
+    cover = weasyprint_backend.resolve_cover_settings(
+        metadata, weasyprint_backend.document_front_matter(markdown)
+    )
+    html = weasyprint_backend.inject_logo_data_urls(html, cover)
     return weasyprint.HTML(string=html, base_url=str(_ROOT)).render()
 
 
@@ -107,17 +120,23 @@ class FooterLogoTest:
         os.environ["FOOTER_LOGO_SVG"] = str(tmp_path / "absent.svg")
         assert resolve_footer_logo() is None
 
-    def test_print_arguments_embed_the_logo_as_svg_data_url(self, tmp_path: Path) -> None:
+    def test_print_arguments_carry_the_footer_logo_placeholder(self, tmp_path: Path) -> None:
+        """The footer logo rides as a token, not as a command-line data URL.
+
+        The encoded artwork of a real logo can exceed the per-argument
+        length limit of the operating system, so the builder puts a short
+        placeholder on the command line and the renderer injects the data
+        URL after the pandoc run. The rendered-PDF test below proves the
+        artwork reaches the page.
+        """
         logo = tmp_path / "footer-logo.svg"
         logo.write_text(_SVG_FIXTURE)
         os.environ["FOOTER_LOGO_SVG"] = str(logo)
         args = determine_pandoc_print_arguments({})
         idx = args.index("--variable")
-        name, _, payload = args[idx + 1].partition(":")
+        name, _, value = args[idx + 1].partition(":")
         assert name == "footer-logo-svg"
-        scheme, _, encoded = payload.partition(",")
-        assert scheme == "data:image/svg+xml;base64"
-        assert base64.b64decode(encoded) == _SVG_FIXTURE.encode()
+        assert value == FOOTER_LOGO_PLACEHOLDER
 
     def test_print_arguments_carry_no_logo_variable_without_a_file(self, tmp_path: Path) -> None:
         os.environ["FOOTER_LOGO_SVG"] = str(tmp_path / "absent.svg")
