@@ -55,8 +55,14 @@ class CoverSettings:
         or None to keep the stylesheet color.
     :var text_color: Color of the cover text as `#rrggbb`, or None to keep
         the stylesheet colors.
-    :var logo_path: SVG file for the cover logo, or None. The argument
-        builder falls back to the footer logo when the file is unavailable.
+    :var logo_path: Path of the winning `titlepage-logo` setting (the
+        document's on a CLI render, else the operator preamble's), or None.
+        The builder maps it to an SVG and falls back to the operator footer
+        logo when the file is unavailable.
+    :var footer_logo: The document's `footer-logo` switch, or None when the
+        key is absent, non-Boolean, or the route does not accept document
+        settings. True reuses the cover artwork in the running footer,
+        False suppresses it, None keeps the operator footer logo.
     """
 
     switch: bool | None = None
@@ -64,6 +70,7 @@ class CoverSettings:
     rule_color: str | None = None
     text_color: str | None = None
     logo_path: Path | None = None
+    footer_logo: bool | None = None
 
 
 #: The non-Boolean `titlepage` metadata value for a render whose cover is
@@ -377,21 +384,33 @@ def determine_pandoc_print_arguments(
         The values become CSS custom properties that the print stylesheets
         consume; a pad cannot set them.
     :returns: The pandoc argument list for the WeasyPrint print path. The
-        `footer-logo-svg` variable carries the operator-installed footer
-        logo when one exists; the template prints it into the center footer
-        box, and a pad cannot choose it.
+        `footer-logo-svg` variable carries the running footer logo: the
+        cover artwork when the document's `footer-logo` switch asks for it,
+        nothing when the switch suppresses it, and the operator-installed
+        footer logo otherwise. The template prints the variable into the
+        center footer box, and a web pad cannot choose it.
     """
     pandoc_args = _common_html_arguments(metadata, raw_html=raw_html, document_metadata=metadata_file is None)
     if metadata_file is not None:
         pandoc_args += ["--metadata-file", str(metadata_file)]
-    if footer_logo := resolve_footer_logo():
-        # The template embeds the logo as a data URL: the print path reaches
-        # it on every route (the web fetcher allows only the upload root and
-        # the bundled resources, not the operator's config directory), and
-        # the artwork stays vector because WeasyPrint renders the SVG data
-        # URL with its own engine.
-        encoded = base64.b64encode(footer_logo.read_bytes()).decode("ascii")
-        pandoc_args += ["--variable", f"footer-logo-svg:data:image/svg+xml;base64,{encoded}"]
+    # The cover artwork chain: the winning `titlepage-logo` setting (the
+    # document's on a CLI render, else the operator preamble's) maps to an
+    # SVG, and the operator footer logo is the last link. The template
+    # embeds every logo as a data URL: the print path reaches it on every
+    # route (the web fetcher allows only the upload root and the bundled
+    # resources, not the operator's config directory), and the artwork
+    # stays vector because WeasyPrint renders the SVG data URL with its own
+    # engine.
+    cover_logo = resolve_cover_logo(cover.logo_path) or resolve_footer_logo()
+    # The running footer logo. The document's `footer-logo` switch decides
+    # on the CLI path; the web render leaves the field unset. True reuses
+    # the cover artwork, False suppresses the running logo (the cover keeps
+    # its own fallback), and None keeps the operator footer logo.
+    if cover.footer_logo is not False:
+        footer_logo = cover_logo if cover.footer_logo else resolve_footer_logo()
+        if footer_logo is not None:
+            encoded = base64.b64encode(footer_logo.read_bytes()).decode("ascii")
+            pandoc_args += ["--variable", f"footer-logo-svg:data:image/svg+xml;base64,{encoded}"]
     if cover.switch is True:
         pandoc_args += ["--variable", "cover-page:true"]
     # The switch always rides as command-line metadata: a Boolean for an
@@ -410,17 +429,14 @@ def determine_pandoc_print_arguments(
         # legacy block after this command is built.
         if value is not None:
             pandoc_args += ["--variable", f"{name}:{value}"]
-    if cover.switch is not False:
+    if cover.switch is not False and cover_logo is not None:
         # A cover can still print (from the switch above or from a legacy
-        # block in the filter), so the cover logo rides along. The cover
-        # logo is an operator asset like the footer logo: the custom
-        # preamble (or the footer fallback) selects it, never the document,
-        # so the web asset policy stays intact. The data URL keeps the
-        # artwork vector and reachable on every route.
-        cover_logo = resolve_cover_logo(cover.logo_path) or resolve_footer_logo()
-        if cover_logo is not None:
-            encoded = base64.b64encode(cover_logo.read_bytes()).decode("ascii")
-            pandoc_args += ["--variable", f"cover-logo-svg:data:image/svg+xml;base64,{encoded}"]
+        # block in the filter), so the cover logo rides along. The logo is
+        # an operator or local-document asset, never a web pad's: the web
+        # render resolves it from the custom preamble alone, so the web
+        # asset policy stays intact.
+        encoded = base64.b64encode(cover_logo.read_bytes()).decode("ascii")
+        pandoc_args += ["--variable", f"cover-logo-svg:data:image/svg+xml;base64,{encoded}"]
     if brand_palette:
         for key in ("accent", "link", "tint"):
             if value := brand_palette.get(key):
