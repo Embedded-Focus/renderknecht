@@ -135,6 +135,11 @@ dev = [
     "pytest>=9.0.3",
     "ruff>=0.15.1",
     "ty>=0.0.17",
+    # The type checker and the test suite read the WeasyPrint backend's own
+    # modules, so the library must be installed in every development
+    # environment. The extra above stays for production installs, which the
+    # image builds select with `--no-dev --extra weasyprint`.
+    "weasyprint>=70.0",
 ]
 
 [tool.ruff.lint.flake8-pytest-style]

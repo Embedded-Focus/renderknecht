@@ -880,6 +880,7 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
     { name = "ty" },
+    { name = "weasyprint" },
 ]
 
 [package.metadata]
@@ -901,6 +902,7 @@ dev = [
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "ruff", specifier = ">=0.15.1" },
     { name = "ty", specifier = ">=0.0.17" },
+    { name = "weasyprint", specifier = ">=70.0" },
 ]
 
 [[package]]
