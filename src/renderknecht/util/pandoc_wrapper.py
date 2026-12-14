@@ -419,7 +419,8 @@ def determine_pandoc_print_arguments(
     quoting can touch it. Diagrams reach the command as data URLs and the
     rest of the images as paths, so pandoc copies none of them.
 
-    :param metadata: Document metadata with the `pandoc-options` entries.
+    :param metadata: Document metadata with the `pandoc-options` entries and
+        the `paragraph-alignment` setting.
     :param raw_html: Whether the document's own HTML fragments pass through.
         The web render sets this to False, because a pad is untrusted input.
     :param metadata_file: YAML file that carries the pandoc metadata, or None
@@ -448,7 +449,11 @@ def determine_pandoc_print_arguments(
         operating system. A web pad cannot choose the logos.
     """
     pandoc_args = _common_html_arguments(metadata, raw_html=raw_html, document_metadata=metadata_file is None)
-    paragraph_alignment = "justify" if (metadata or {}).get("paragraph-alignment") == "justify" else "left"
+    # The variable lands in the body class `paragraph-align-<value>`, so the
+    # builder must pass one of the two class names that print.css knows; a
+    # raw front-matter value would become an arbitrary class name. Justified
+    # text with hyphenation is the default, and only `left` opts out.
+    paragraph_alignment = "left" if (metadata or {}).get("paragraph-alignment") == "left" else "justify"
     pandoc_args += ["--variable", f"paragraph-alignment:{paragraph_alignment}"]
     if metadata_file is not None:
         pandoc_args += ["--metadata-file", str(metadata_file)]

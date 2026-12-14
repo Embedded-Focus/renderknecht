@@ -193,10 +193,10 @@ every environment.
 
 ### Paragraph alignment in WeasyPrint PDFs
 
-Set `paragraph-alignment: justify` in the document front matter to align
-regular paragraphs along both margins. Use `paragraph-alignment: left` for
-left alignment, which is the default. You can also set a default in
-`preamble.yaml`. The CLI and web service both accept the setting.
+Regular paragraphs align along both margins and hyphenate automatically.
+Set `paragraph-alignment: left` in the document front matter for left
+alignment. You can also set a default in `preamble.yaml`. The CLI and web
+service both accept the setting.
 
 Both settings enable automatic hyphenation when a dictionary is available.
 Set `lang` to the document language, for example `de-AT` for Austrian
