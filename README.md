@@ -212,11 +212,16 @@ The stylesheet caps the logo at 6 mm height and 30 mm width and keeps its
 aspect ratio; without the file, the center position stays empty.
 
 The logo is a deployment asset, not document content. Every render of one
-deployment shares the same file, and a document or a web pad cannot name a
-logo of its own. The print path embeds the file as a data URL, so the
+deployment shares the same file, and a web pad cannot name a logo of its
+own. The print path embeds the file as a data URL, so the
 artwork stays vector in the PDF and the web asset policy stays untouched.
 The cover prints the same logo above the date when the preamble names no
 cover logo of its own (see "Operator branding for the WeasyPrint PDFs").
+
+A local document can reuse its own cover artwork in the footer with
+`footer-logo: true`, or remove the running footer logo with
+`footer-logo: false` (see "Cover settings in a local document"). Without
+the key, the footer shows this operator-installed logo.
 
 ### The cover page of the WeasyPrint PDFs
 
@@ -278,9 +283,61 @@ fills the tinted backgrounds: the code panels, the quotes, and the zebra
 table rows. Mermaid diagram colors and code colors stay outside this
 mapping.
 
-The branding keys are operator settings. A document can set the
-`titlepage` switch, but a document or a web pad cannot select a logo,
-set a branding color, or pass CSS to the template.
+The branding keys are operator settings, with one exception: a local
+document can set its own cover formatting (see the next section). A
+document or a web pad cannot set a body brand color, and a web pad
+cannot select a logo or pass CSS to the template.
+
+### Cover settings in a local document
+
+A local Markdown document can set its WeasyPrint cover colors and logo
+in the leading YAML front matter. The command line reads these keys; the
+web service ignores them and uses its operator configuration. Example:
+
+```yaml
+---
+title: Quartalsbericht
+titlepage: true
+titlepage-color: "0a1a2f"
+titlepage-rule-color: "00b4d8"
+titlepage-text-color: "ffffff"
+titlepage-logo: honeytreelabs_WIP.pdf
+footer-logo: true
+---
+```
+
+Run the render from the directory that holds the Markdown file and the
+logo files. The wrapper mounts that directory into the container, so a
+relative logo path resolves there:
+
+```sh
+cd path/to/your/document
+renderknecht-wrapper < report.md > report.pdf
+```
+
+Each key is resolved on its own. A usable document value wins over the
+operator's custom preamble. A missing or invalid document value falls
+back to the operator's setting, and then to the shipped color.
+
+`titlepage-logo` accepts an SVG file directly, or a PDF file. For a PDF
+file, the print path uses the sibling SVG with the same base name
+(`honeytreelabs_WIP.pdf` to `honeytreelabs_WIP.svg`), because the LaTeX
+cover prints the PDF and the print path needs the SVG. Keep the SVG next
+to the PDF. A relative path resolves against the working directory of
+the render. When no cover artwork is usable, the cover prints the
+footer logo.
+
+`footer-logo: true` reuses the resolved cover artwork in the running
+footer. This works even when the document sets `titlepage: false` or
+asks for no cover. When no cover artwork is usable, the footer shows
+the operator's footer logo. `footer-logo: false` removes the logo from
+the running footer. The cover keeps its own logo in that case. Without
+the key, the footer keeps the current behavior. The switch applies to
+WeasyPrint only.
+
+These settings work on the local command line. A pad in the web service
+cannot set them. The web service uses its operator configuration for
+colors, logos, and the footer.
 
 ### Branding in the web service
 

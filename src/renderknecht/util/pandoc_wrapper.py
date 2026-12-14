@@ -1,12 +1,34 @@
-import base64
 import importlib.resources
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 from .yaml import YAMLMetadata
 
 _RESOURCES = importlib.resources.files("renderknecht") / "resources"
+
+
+def _usable_svg(path: Path) -> bool:
+    """Report whether a file is a readable SVG document.
+
+    The check parses the file as XML and accepts it when the root element
+    is an ``svg`` element. A file that is missing, unreadable, or not
+    well-formed XML counts as unusable, so the caller falls back to the
+    next logo source instead of printing a blank box.
+
+    :param path: The file to check.
+    :returns: Whether the file parses as an SVG document.
+    """
+    try:
+        # The SVGs come from the operator's resource directory (the
+        # document's own logo is a CLI-only setting), the same trust level
+        # as the Markdown that pandoc parses. The parse is a
+        # well-formedness check only; no entity is resolved into output.
+        root = ElementTree.fromstring(path.read_bytes())  # noqa: S314
+    except (OSError, ElementTree.ParseError, ValueError):
+        return False
+    return root.tag.rsplit("}", 1)[-1] == "svg"
 
 
 def resolve_footer_logo() -> Path | None:
@@ -20,15 +42,15 @@ def resolve_footer_logo() -> Path | None:
     without the file prints no logo.
 
     :returns: Path of an existing SVG file, or None when no footer logo
-        is installed. A `FOOTER_LOGO_SVG` override that names a missing
-        file counts as not installed.
+        is installed. A `FOOTER_LOGO_SVG` override that names a missing,
+        malformed, or unreadable file counts as not installed.
     """
     # The import is lazy: the pandoc renderer module imports this module,
     # so a top-level import would be circular.
     from ..renderers.pandoc import _resolve_resource  # noqa: PLC0415
 
     path = _resolve_resource("FOOTER_LOGO_SVG", "footer-logo.svg")
-    return path if path is not None and path.is_file() else None
+    return path if path is not None and path.is_file() and _usable_svg(path) else None
 
 
 @dataclass(frozen=True)
@@ -55,8 +77,14 @@ class CoverSettings:
         or None to keep the stylesheet color.
     :var text_color: Color of the cover text as `#rrggbb`, or None to keep
         the stylesheet colors.
-    :var logo_path: SVG file for the cover logo, or None. The argument
-        builder falls back to the footer logo when the file is unavailable.
+    :var logo_path: Path of the winning `titlepage-logo` setting (the
+        document's on a CLI render, else the operator preamble's), or None.
+        The builder maps it to an SVG and falls back to the operator footer
+        logo when the file is unavailable.
+    :var footer_logo: The document's `footer-logo` switch, or None when the
+        key is absent, non-Boolean, or the route does not accept document
+        settings. True reuses the cover artwork in the running footer,
+        False suppresses it, None keeps the operator footer logo.
     """
 
     switch: bool | None = None
@@ -64,6 +92,7 @@ class CoverSettings:
     rule_color: str | None = None
     text_color: str | None = None
     logo_path: Path | None = None
+    footer_logo: bool | None = None
 
 
 #: The non-Boolean `titlepage` metadata value for a render whose cover is
@@ -132,12 +161,14 @@ def resolve_cover_logo(logo: Path | None) -> Path | None:
     file. The print path needs vector art that WeasyPrint renders itself,
     so a `.pdf` setting maps to the sibling SVG with the same base name
     (`logo.pdf` to `logo.svg`). An `.svg` setting is used directly. Any
-    other suffix, and a file that does not exist, contributes nothing: the
-    caller falls back to the footer logo.
+    other suffix, a file that does not exist, and a file that is not
+    readable well-formed SVG contribute nothing: the caller falls back to
+    the next source, so a malformed document logo cannot hide a working
+    operator logo.
 
-    :param logo: The `titlepage-logo` path of the operator's custom
-        preamble, already resolved against the preamble's directory.
-    :returns: Path of an existing SVG file, or None.
+    :param logo: The `titlepage-logo` path of the winning setting, already
+        resolved against its base directory.
+    :returns: Path of an existing, readable SVG file, or None.
     """
     if logo is None:
         return None
@@ -146,7 +177,40 @@ def resolve_cover_logo(logo: Path | None) -> Path | None:
         path = path.with_suffix(".svg")
     if path.suffix.lower() != ".svg":
         return None
-    return path if path.is_file() else None
+    return path if path.is_file() and _usable_svg(path) else None
+
+
+def resolve_print_logos(cover: CoverSettings) -> tuple[Path | None, Path | None]:
+    """Return the artwork for the running footer and for the cover.
+
+    The chain starts at the winning `titlepage-logo` setting (the
+    document's on a CLI render, else the operator preamble's) and falls
+    back to the operator footer logo. Both slots share the chain: the
+    cover prints the artwork above the date, and the footer reuses it when
+    the document's `footer-logo` switch asks for it.
+
+    :param cover: The resolved cover state of the render.
+    :returns: Tuple of the footer logo path and the cover logo path. The
+        footer path is None when the document suppresses the running logo
+        (`footer-logo: false`) or when no artwork is usable.
+    """
+    cover_logo = resolve_cover_logo(cover.logo_path) or resolve_footer_logo()
+    if cover.footer_logo is False:
+        return None, cover_logo
+    footer_logo = cover_logo if cover.footer_logo else resolve_footer_logo()
+    return footer_logo, cover_logo
+
+
+#: Placeholder values of the logo template variables. The argument builder
+#: puts these short tokens on the pandoc command line, and the WeasyPrint
+#: renderer swaps them for the data URLs after the pandoc run. A real data
+#: URL can exceed the operating system's per-argument length limit (Linux
+#: caps one argument at about 128 KiB, and a 110 KiB SVG encodes to more),
+#: which aborted the whole render with ``OSError: Argument list too
+#: long``. The tokens are renderer-owned names: a document that quotes one
+#: in its text prints the artwork as text at worst.
+FOOTER_LOGO_PLACEHOLDER = "renderknecht-footer-logo-svg-data"
+COVER_LOGO_PLACEHOLDER = "renderknecht-cover-logo-svg-data"
 
 
 #: The LaTeX engine that pandoc drives for PDF output. XeTeX is Unicode-aware:
@@ -377,23 +441,26 @@ def determine_pandoc_print_arguments(
         The values become CSS custom properties that the print stylesheets
         consume; a pad cannot set them.
     :returns: The pandoc argument list for the WeasyPrint print path. The
-        `footer-logo-svg` variable carries the operator-installed footer
-        logo when one exists; the template prints it into the center footer
-        box, and a pad cannot choose it.
+        `footer-logo-svg` and `cover-logo-svg` variables carry short
+        placeholder tokens; the WeasyPrint renderer swaps them for the
+        logo data URLs after the pandoc run, because the encoded artwork
+        of a real logo can exceed the per-argument length limit of the
+        operating system. A web pad cannot choose the logos.
     """
     pandoc_args = _common_html_arguments(metadata, raw_html=raw_html, document_metadata=metadata_file is None)
     paragraph_alignment = "justify" if (metadata or {}).get("paragraph-alignment") == "justify" else "left"
     pandoc_args += ["--variable", f"paragraph-alignment:{paragraph_alignment}"]
     if metadata_file is not None:
         pandoc_args += ["--metadata-file", str(metadata_file)]
-    if footer_logo := resolve_footer_logo():
-        # The template embeds the logo as a data URL: the print path reaches
-        # it on every route (the web fetcher allows only the upload root and
-        # the bundled resources, not the operator's config directory), and
-        # the artwork stays vector because WeasyPrint renders the SVG data
-        # URL with its own engine.
-        encoded = base64.b64encode(footer_logo.read_bytes()).decode("ascii")
-        pandoc_args += ["--variable", f"footer-logo-svg:data:image/svg+xml;base64,{encoded}"]
+    # The logos travel as short placeholder variables; the renderer swaps
+    # them for the data URLs after the pandoc run (see FOOTER_LOGO_PLACEHOLDER).
+    # The template embeds the data URL as an img source, so the artwork
+    # stays vector and reachable on every route (the web fetcher allows
+    # only the upload root and the bundled resources, not the operator's
+    # config directory).
+    footer_logo, cover_logo = resolve_print_logos(cover)
+    if footer_logo is not None:
+        pandoc_args += ["--variable", f"footer-logo-svg:{FOOTER_LOGO_PLACEHOLDER}"]
     if cover.switch is True:
         pandoc_args += ["--variable", "cover-page:true"]
     # The switch always rides as command-line metadata: a Boolean for an
@@ -412,17 +479,13 @@ def determine_pandoc_print_arguments(
         # legacy block after this command is built.
         if value is not None:
             pandoc_args += ["--variable", f"{name}:{value}"]
-    if cover.switch is not False:
+    if cover.switch is not False and cover_logo is not None:
         # A cover can still print (from the switch above or from a legacy
-        # block in the filter), so the cover logo rides along. The cover
-        # logo is an operator asset like the footer logo: the custom
-        # preamble (or the footer fallback) selects it, never the document,
-        # so the web asset policy stays intact. The data URL keeps the
-        # artwork vector and reachable on every route.
-        cover_logo = resolve_cover_logo(cover.logo_path) or resolve_footer_logo()
-        if cover_logo is not None:
-            encoded = base64.b64encode(cover_logo.read_bytes()).decode("ascii")
-            pandoc_args += ["--variable", f"cover-logo-svg:data:image/svg+xml;base64,{encoded}"]
+        # block in the filter), so the cover logo rides along. The logo is
+        # an operator or local-document asset, never a web pad's: the web
+        # render resolves it from the custom preamble alone, so the web
+        # asset policy stays intact.
+        pandoc_args += ["--variable", f"cover-logo-svg:{COVER_LOGO_PLACEHOLDER}"]
     if brand_palette:
         for key in ("accent", "link", "tint"):
             if value := brand_palette.get(key):

@@ -42,7 +42,14 @@ from urllib.request import url2pathname
 
 import yaml
 
-from ..util.pandoc_wrapper import CoverSettings, determine_pandoc_print_arguments
+from ..util.pandoc_wrapper import (
+    COVER_LOGO_PLACEHOLDER,
+    FOOTER_LOGO_PLACEHOLDER,
+    CoverSettings,
+    determine_pandoc_print_arguments,
+    resolve_cover_logo,
+    resolve_print_logos,
+)
 from . import html, pandoc
 
 #: How many times mmdc scales the Mermaid PNG beyond its nominal pixel size.
@@ -325,6 +332,36 @@ def make_url_fetcher(allowed_roots: Sequence[Path] | None) -> UrlFetcher:
     return LocalURLFetcher(roots)
 
 
+def inject_logo_data_urls(html_document: str, cover: CoverSettings) -> str:
+    """Replace the logo placeholders in the pandoc output with data URLs.
+
+    The argument builder puts only short tokens on the pandoc command line
+    (:data:`~renderknecht.util.pandoc_wrapper.FOOTER_LOGO_PLACEHOLDER` and
+    :data:`~renderknecht.util.pandoc_wrapper.COVER_LOGO_PLACEHOLDER`), because
+    the encoded artwork of a real logo can exceed the operating system's
+    per-argument length limit. This function swaps each token for the data
+    URL of its artwork, resolved through the same chain the builder used
+    (:func:`renderknecht.util.pandoc_wrapper.resolve_print_logos`). The
+    template embeds the data URL as an img source, so the artwork stays
+    vector and reachable on every route: the web fetcher allows only the
+    upload root and the bundled resources, not the operator's config
+    directory.
+
+    :param html_document: The pandoc output, stylesheets already injected.
+    :param cover: The resolved cover state of the render.
+    :returns: The HTML with the placeholders replaced. A token without a
+        usable artwork stays in the output, which cannot happen through
+        the builder: it emits a token only when the artwork exists.
+    """
+    for token, logo_path in zip(
+        (FOOTER_LOGO_PLACEHOLDER, COVER_LOGO_PLACEHOLDER), resolve_print_logos(cover), strict=True
+    ):
+        if logo_path is not None:
+            encoded = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+            html_document = html_document.replace(token, f"data:image/svg+xml;base64,{encoded}")
+    return html_document
+
+
 def base_url() -> Path:
     """Return the directory that relative CLI image paths resolve against.
 
@@ -334,8 +371,61 @@ def base_url() -> Path:
     return Path(os.environ["WORK_DIR"]) if "WORK_DIR" in os.environ else Path.cwd()
 
 
-def resolve_cover_settings(metadata: dict) -> CoverSettings:
-    """Resolve the explicit levels of the shared cover switch and the operator's cover branding.
+#: Front-matter key that reuses the resolved cover artwork in the running
+#: footer, or suppresses the footer logo. The key is a document setting of
+#: the local CLI path; the web allowlist does not carry it, so a pad
+#: cannot touch the footer logo.
+FOOTER_LOGO_KEY = "footer-logo"
+
+#: The cover formatting keys that a document may set in its leading front
+#: matter on the CLI path. Each one is resolved on its own: a usable
+#: document value wins over the operator's custom preamble, and a missing
+#: or invalid one falls back to it. The web route reads none of them.
+DOCUMENT_COVER_KEYS = ("titlepage-color", "titlepage-rule-color", "titlepage-text-color")
+
+
+def document_front_matter(markdown: str) -> dict:
+    """Return the leading YAML front matter of a document as a mapping.
+
+    Only the block at the very start of the document counts. Pandoc parses
+    later YAML blocks in the body into the same metadata map, so the
+    document settings of the print path must come from this function and
+    never from prepared metadata, or a body block could fake them.
+
+    :param markdown: The raw document, before front-matter preparation.
+    :returns: The parsed mapping, empty when the document starts without
+        front matter or the block parses to a non-mapping value.
+    """
+    match = pandoc.FRONT_MATTER.match(markdown)
+    if match is None:
+        return {}
+    data = yaml.load(f"---\n{match.group(1)}", Loader=yaml.SafeLoader)
+    return data if isinstance(data, dict) else {}
+
+
+def _document_logo_path(value: object, base_dir: Path) -> Path | None:
+    """Return the logo file that a document setting names, or None.
+
+    A relative path resolves against `base_dir`, the working directory of
+    the CLI render (`WORK_DIR` in the container, else the current
+    directory). The wrapper mounts that directory read-only at ``/work``,
+    so a logo next to the Markdown file resolves when the render runs from
+    the file's directory.
+
+    :param value: The raw `titlepage-logo` value of the document.
+    :param base_dir: Directory that relative paths resolve against.
+    :returns: The path, or None when the value is missing or not a string.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else base_dir / path
+
+
+def resolve_cover_settings(
+    metadata: dict, document: dict | None = None, *, base_dir: Path | None = None
+) -> CoverSettings:
+    """Resolve the cover switch and the cover branding of one print render.
 
     The switch follows the order of :func:`renderknecht.renderers.pandoc.
     resolve_cover_switch`: this function decides the document's explicit
@@ -347,32 +437,67 @@ def resolve_cover_settings(metadata: dict) -> CoverSettings:
     otherwise, so a YAML block in the document body cannot reach the
     filter through that key.
 
-    The cover colors and the logo are operator settings: they are read from
-    the custom preamble alone, never from the document, so a pad cannot
-    recolor or rebrand a cover. They travel as variables whenever a custom
-    preamble carries them, because the cover can still come from a legacy
-    block after this function returns. An invalid or missing color keeps
-    the current stylesheet color for that property.
+    The cover formatting comes from the document and the operator's custom
+    preamble. Each key of :data:`DOCUMENT_COVER_KEYS` is resolved on its
+    own: a usable document value wins, a missing or invalid one falls back
+    to the preamble, and the shipped look is the last resort. The document
+    settings are read from the leading front matter alone, so only a local
+    CLI render passes `document`; the web render leaves it unset and a pad
+    keeps the operator branding. A document `titlepage-logo` resolves
+    against the working directory of the CLI render and must be an SVG
+    file, or a PDF file with a sibling SVG; an unusable document value
+    falls back to the preamble's logo.
+
+    The `footer-logo` switch is a document setting of the CLI path as
+    well: `True` reuses the resolved cover artwork in the running footer,
+    `False` suppresses the footer logo, and an absent or non-Boolean value
+    keeps the current behavior. It rides in :attr:`CoverSettings.footer_logo`;
+    the argument builder turns it into template variables.
 
     :param metadata: The prepared metadata of the render; its `titlepage`
         value is the document's own switch value.
+    :param document: The leading front matter of the document, or None
+        when the route does not accept document branding (the web route).
+    :param base_dir: Directory that a relative document logo resolves
+        against, or None for the working directory of the CLI render
+        (:func:`base_url`). The renderer passes the directory it already
+        resolved for the document's assets, so the logo follows the same
+        base as the images of the document.
     :returns: The cover state for :func:`determine_pandoc_print_arguments`.
     """
     preamble, preamble_path = pandoc.load_preamble_source()
     is_custom = preamble_path is not None
+    document = document or {}
+    if base_dir is None:
+        base_dir = base_url()
     document_switch = pandoc.explicit_bool(metadata.get(pandoc.TITLEPAGE_KEY))
     preamble_switch = pandoc.explicit_bool(preamble.get(pandoc.TITLEPAGE_KEY)) if is_custom else None
     switch = pandoc.resolve_cover_switch(document_switch, preamble_switch)
-    if is_custom:
-        color = pandoc.normalize_hex_color(preamble.get("titlepage-color"))
-        rule_color = pandoc.normalize_hex_color(preamble.get("titlepage-rule-color"))
-        text_color = pandoc.normalize_hex_color(preamble.get("titlepage-text-color"))
-        logo = preamble.get("titlepage-logo")
-        logo_path = Path(logo) if isinstance(logo, str) and logo else None
+
+    def cover_color(key: str) -> str | None:
+        """Resolve one cover color: document value first, then the preamble."""
+        return pandoc.normalize_hex_color(document.get(key)) or (
+            pandoc.normalize_hex_color(preamble.get(key)) if is_custom else None
+        )
+
+    color = cover_color("titlepage-color")
+    rule_color = cover_color("titlepage-rule-color")
+    text_color = cover_color("titlepage-text-color")
+
+    document_logo = _document_logo_path(document.get("titlepage-logo"), base_dir)
+    if document_logo is not None and resolve_cover_logo(document_logo) is not None:
+        logo_path: Path | None = document_logo
     else:
-        color = rule_color = text_color = logo_path = None
+        logo = preamble.get("titlepage-logo") if is_custom else None
+        logo_path = Path(logo) if isinstance(logo, str) and logo else None
+    footer_logo = pandoc.explicit_bool(document.get(FOOTER_LOGO_KEY))
     return CoverSettings(
-        switch=switch, color=color, rule_color=rule_color, text_color=text_color, logo_path=logo_path
+        switch=switch,
+        color=color,
+        rule_color=rule_color,
+        text_color=text_color,
+        logo_path=logo_path,
+        footer_logo=footer_logo,
     )
 
 
@@ -481,9 +606,11 @@ def render_markdown_weasyprint(
     The cover follows the shared `titlepage` switch: the document's explicit
     Boolean wins over the operator's custom preamble, which wins over the
     legacy `::: title-page` block. The bundled preamble's `titlepage: true`
-    counts as unset here, so existing renders keep their page count. The
-    cover colors and the cover logo come from the operator's custom preamble
-    alone; the body brand colors (`weasyprint-brand`) do the same. The
+    counts as unset here, so existing renders keep their page count. A
+    local CLI render may set the cover colors, the cover logo, and the
+    footer switch in its leading front matter; the web render takes those
+    settings from the operator's custom preamble alone, and the body brand
+    colors (`weasyprint-brand`) are an operator setting on both routes. The
     render strips the print template's own variable names from the metadata,
     so a CLI front matter cannot fake an operator setting.
 
@@ -527,7 +654,7 @@ def render_markdown_weasyprint(
 
     if upload_root is not None:
         markdown = embed_upload_images(markdown, upload_root)
-    # The cover switch and the operator branding are resolved before the
+    # The cover switch and the cover branding are resolved before the
     # diagrams are embedded. The metadata preparation strips the plain
     # `titlepage` key from the preamble, so the merged metadata carries the
     # document's switch value alone; the preamble's own value is consulted
@@ -537,6 +664,14 @@ def render_markdown_weasyprint(
     # Boolean decides, the premium filter raises the cover flag for the
     # legacy `::: title-page` blocks it consumes from the parsed document.
     preamble, preamble_path = pandoc.load_preamble_source()
+    # The leading front matter carries the document's cover formatting and
+    # the footer switch on the CLI path. It is read from the raw document,
+    # before the preparation rewrites the front matter, and only here: the
+    # web render leaves the document settings unset, so a pad keeps the
+    # operator branding even when its front matter carries the keys.
+    document_front: dict | None = None
+    if metadata_keys is None:
+        document_front = document_front_matter(markdown)
     metadata_file: Path | None = None
     if metadata_keys is None:
         markdown, metadata = html.prepare_markdown_html(markdown)
@@ -550,7 +685,7 @@ def render_markdown_weasyprint(
         assert match is not None  # prepare_markdown_html guarantees a block
         markdown = markdown[match.end() :]
         metadata_file = _approved_metadata_file(metadata, metadata_dir)
-    cover = resolve_cover_settings(metadata)
+    cover = resolve_cover_settings(metadata, document_front, base_dir=base_dir)
     # The body brand colors are an operator setting: a custom preamble only,
     # so the bundled preamble contributes nothing.
     brand_palette = resolve_brand_palette(preamble) if preamble_path is not None else {}
@@ -602,6 +737,7 @@ def render_markdown_weasyprint(
         + "\n"
         + (pandoc._RESOURCES / "premium.css").read_text(),
     )
+    html_document = inject_logo_data_urls(html_document, cover)
     document = weasyprint_module.HTML(
         string=html_document,
         base_url=str(base_dir),

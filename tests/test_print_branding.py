@@ -18,7 +18,6 @@ checks reuse the content-stream helpers of
 the dependencies.
 """
 
-import base64
 import os
 import re
 import subprocess
@@ -31,6 +30,8 @@ import pytest
 from renderknecht.renderers import html, pandoc
 from renderknecht.renderers import weasyprint as weasyprint_backend
 from renderknecht.util.pandoc_wrapper import (
+    COVER_LOGO_PLACEHOLDER,
+    FOOTER_LOGO_PLACEHOLDER,
     CoverSettings,
     determine_pandoc_print_arguments,
     resolve_cover_logo,
@@ -41,6 +42,7 @@ from tests.test_premium_print_features import (
     _ROOT,
     _SVG_FIXTURE,
     _fill_colors,
+    _layout_document,
     _page_texts,
     _render_pdf,
 )
@@ -111,13 +113,36 @@ def _print_args(markdown: str) -> list[str]:
 
     The brand palette rides along like :func:`renderknecht.renderers.
     weasyprint.render_markdown_weasyprint` passes it, so a custom preamble
-    with a `weasyprint-brand` mapping recolors the render here too.
+    with a `weasyprint-brand` mapping recolors the render here too. The
+    leading front matter rides along as well, like the CLI route passes it.
     """
     _, metadata = html.prepare_markdown_html(markdown)
-    cover = weasyprint_backend.resolve_cover_settings(metadata)
+    cover = weasyprint_backend.resolve_cover_settings(
+        metadata, weasyprint_backend.document_front_matter(markdown)
+    )
     preamble, preamble_path = pandoc.load_preamble_source()
     brand = weasyprint_backend.resolve_brand_palette(preamble) if preamble_path is not None else {}
     return determine_pandoc_print_arguments(metadata, cover=cover, brand_palette=brand)
+
+
+def _svg_with_stroke(rgb: tuple[int, int, int]) -> str:
+    """Return a self-contained SVG logo that strokes its shape in `rgb`.
+
+    :param rgb: The stroke color components, each 0 to 255.
+    :returns: The SVG document text.
+    """
+    r, g, b = rgb
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20" viewBox="0 0 60 20">'
+        f'<circle cx="10" cy="10" r="8" fill="none" stroke="rgb({r},{g},{b})" stroke-width="2"/>'
+        "</svg>"
+    )
+
+
+#: Stroke colors that tell the logo sources apart in a rendered PDF.
+_DOC_LOGO_RGB = (1, 2, 3)  # _SVG_FIXTURE, the document's own logo
+_OP_LOGO_RGB = (0, 200, 0)  # the operator preamble's cover logo
+_OP_FOOTER_RGB = (0, 0, 200)  # the operator footer logo (FOOTER_LOGO_SVG)
 
 
 def _render_real(markdown: str) -> bytes:
@@ -403,7 +428,21 @@ class CoverLogoTest:
         assert resolve_cover_logo(tmp_path / "art.png") is None, "not a vector format"
         assert resolve_cover_logo(None) is None
 
-    def test_cover_arguments_embed_the_operator_logo_as_svg_data_url(self, tmp_path: Path) -> None:
+    def test_resolve_cover_logo_rejects_a_malformed_svg(self, tmp_path: Path) -> None:
+        """An existing `.svg` file counts only when it parses as SVG."""
+        broken = tmp_path / "broken.svg"
+        broken.write_text("<svg><unclosed>")
+        assert resolve_cover_logo(broken) is None
+        (tmp_path / "logo.pdf").write_bytes(b"%PDF-1.4\n")
+        assert resolve_cover_logo(tmp_path / "logo.pdf") is None, "broken sibling SVG"
+
+    def test_resolve_footer_logo_rejects_a_malformed_svg(self, tmp_path: Path) -> None:
+        broken = tmp_path / "footer-logo.svg"
+        broken.write_text("not svg at all")
+        os.environ["FOOTER_LOGO_SVG"] = str(broken)
+        assert resolve_footer_logo() is None
+
+    def test_cover_arguments_carry_the_placeholder_token(self, tmp_path: Path) -> None:
         logo = tmp_path / "logo.svg"
         logo.write_text(_SVG_FIXTURE)
         _bundled_environment(tmp_path)
@@ -415,9 +454,9 @@ class CoverLogoTest:
         _write_preamble(tmp_path, "titlepage: true\ntitlepage-logo: logo.svg\n")
         args = _print_args("---\ntitle: T\n---\n\n# Körper\n")
         variables = _variables(args)
-        scheme, _, encoded = variables["cover-logo-svg"].partition(",")
-        assert scheme == "data:image/svg+xml;base64"
-        assert base64.b64decode(encoded) == _SVG_FIXTURE.encode()
+        # The builder carries a token; the renderer injects the data URL
+        # after the pandoc run (see the rendered-cover test below).
+        assert variables["cover-logo-svg"] == COVER_LOGO_PLACEHOLDER
 
     def test_cover_logo_falls_back_to_the_footer_logo(self, tmp_path: Path) -> None:
         footer = tmp_path / "footer-logo.svg"
@@ -427,12 +466,11 @@ class CoverLogoTest:
         _write_preamble(tmp_path, "titlepage: true\ntitlepage-logo: logo.pdf\n")
         markdown = "---\ntitle: T\n---\n\n# Körper\n"
         variables = _variables(_print_args(markdown))
-        scheme, _, encoded = variables["cover-logo-svg"].partition(",")
-        assert scheme == "data:image/svg+xml;base64"
-        assert base64.b64decode(encoded) == _SVG_FIXTURE.encode(), "the footer fallback"
-        # The footer logo keeps its own control and its own variable.
+        # Both slots resolve the same fallback artwork.
+        assert variables["cover-logo-svg"] == COVER_LOGO_PLACEHOLDER
+        assert variables["footer-logo-svg"] == FOOTER_LOGO_PLACEHOLDER
+        # The footer logo keeps its own control.
         assert resolve_footer_logo() == footer
-        assert base64.b64decode(variables["footer-logo-svg"].partition(",")[2]) == _SVG_FIXTURE.encode()
 
     def test_cover_without_a_logo_source_prints_no_logo_variable(self, tmp_path: Path) -> None:
         _write_preamble(tmp_path, "titlepage: true\n")
@@ -440,12 +478,18 @@ class CoverLogoTest:
         assert "cover-logo-svg" not in _variables(args)
         assert "footer-logo-svg" not in _variables(args)
 
-    def test_document_cannot_name_the_cover_logo(self, tmp_path: Path) -> None:
-        """The logo stays an operator asset, on the CLI route too."""
-        evil = tmp_path / "evil.svg"
-        evil.write_text(_SVG_FIXTURE)
-        markdown = f"---\ntitle: T\ntitlepage: true\ntitlepage-logo: {evil}\n---\n\n# Körper\n"
-        assert "cover-logo-svg" not in _variables(_print_args(markdown))
+    def test_document_logo_override_on_the_cli_route(self, tmp_path: Path) -> None:
+        """A local document can name its own cover logo.
+
+        The web route is the counter-case below: it resolves the logo from
+        the operator's custom preamble alone.
+        """
+        _write_preamble(tmp_path, "titlepage: true\n")
+        os.environ["WORK_DIR"] = str(tmp_path)
+        logo = tmp_path / "cover.svg"
+        logo.write_text(_SVG_FIXTURE)
+        markdown = "---\ntitle: T\ntitlepage: true\ntitlepage-logo: cover.svg\n---\n\n# Körper\n"
+        assert _variables(_print_args(markdown))["cover-logo-svg"] == COVER_LOGO_PLACEHOLDER
 
     def test_rendered_cover_carries_the_logo_as_vector_art(self, tmp_path: Path) -> None:
         """The cover logo becomes vector paths, like the footer logo."""
@@ -742,6 +786,267 @@ class BodyMetadataTest:
         assert names == set(RESERVED_PRINT_VARIABLES)
 
 
+# Document-level cover formatting on the CLI path
+
+
+class DocumentCoverFormattingTest:
+    """The document's own cover colors and logo against the operator preamble.
+
+    Each key is resolved on its own: a usable document value wins, a
+    missing or invalid one falls back to the operator's custom preamble,
+    and the shipped look is the last resort. A relative document logo
+    resolves against the working directory (`WORK_DIR`, mounted at
+    ``/work`` by the wrapper), so the render must run from the Markdown
+    file's directory.
+    """
+
+    _OP_COLORS = (
+        "titlepage: true\n"
+        'titlepage-color: "0a1a2f"\n'
+        'titlepage-rule-color: "00b4d8"\n'
+        'titlepage-text-color: "ffffff"\n'
+    )
+
+    def _render(self, tmp_path: Path, preamble: str, front_matter: str) -> bytes:
+        """Render a document with the given preamble and leading front matter."""
+        _write_preamble(tmp_path, preamble)
+        os.environ["WORK_DIR"] = str(tmp_path)
+        markdown = f"---\ntitle: Formprobe\n{front_matter}---\n\n# Körper\n\nWeiterer Text.\n"
+        return _render_real(markdown)
+
+    def test_document_colors_override_the_operator_preamble(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        front = 'titlepage: true\ntitlepage-color: "112233"\ntitlepage-rule-color: "445566"\n'
+        fills = _fill_colors(self._render(tmp_path, self._OP_COLORS, front))
+        assert _has_fill(fills, (0x11, 0x22, 0x33)), "the document background"
+        assert _has_fill(fills, (0x44, 0x55, 0x66)), "the document rule"
+        assert not _has_fill(fills, (0x0A, 0x1A, 0x2F)), "the operator background"
+        assert not _has_fill(fills, (0x00, 0xB4, 0xD8)), "the operator rule"
+
+    def test_missing_document_colors_fall_back_per_setting(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        front = 'titlepage: true\ntitlepage-rule-color: "445566"\n'
+        fills = _fill_colors(self._render(tmp_path, self._OP_COLORS, front))
+        assert _has_fill(fills, (0x44, 0x55, 0x66)), "the document rule"
+        assert _has_fill(fills, (0x0A, 0x1A, 0x2F)), "the operator background"
+        assert _has_fill(fills, (0xFF, 0xFF, 0xFF)), "the operator text color"
+
+    def test_invalid_document_color_falls_back_to_the_operator(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        front = "titlepage: true\ntitlepage-color: dunkel\n"
+        fills = _fill_colors(self._render(tmp_path, self._OP_COLORS, front))
+        assert _has_fill(fills, (0x0A, 0x1A, 0x2F)), "the operator background"
+        assert not _has_fill(fills, (0x11, 0x22, 0x33))
+
+    def test_document_logo_pdf_maps_to_the_sibling_svg(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        (tmp_path / "cover.pdf").write_bytes(b"%PDF-1.4\n")
+        (tmp_path / "cover.svg").write_text(_SVG_FIXTURE)
+        front = "titlepage: true\ntitlepage-logo: cover.pdf\n"
+        strokes = pdf_stroke_colors(self._render(tmp_path, "titlepage: true\n", front))
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" in strokes
+
+    def test_document_logo_beats_the_operator_logo(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        (tmp_path / "operator.svg").write_text(_svg_with_stroke(_OP_LOGO_RGB))
+        (tmp_path / "cover.svg").write_text(_SVG_FIXTURE)
+        preamble = "titlepage: true\ntitlepage-logo: operator.svg\n"
+        front = "titlepage: true\ntitlepage-logo: cover.svg\n"
+        strokes = pdf_stroke_colors(self._render(tmp_path, preamble, front))
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" in strokes
+        assert _rgb(_OP_LOGO_RGB) + b" RG" not in strokes
+
+    def test_unusable_document_logo_falls_back_to_the_operator(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        (tmp_path / "operator.svg").write_text(_svg_with_stroke(_OP_LOGO_RGB))
+        preamble = "titlepage: true\ntitlepage-logo: operator.svg\n"
+        front = "titlepage: true\ntitlepage-logo: missing.pdf\n"
+        strokes = pdf_stroke_colors(self._render(tmp_path, preamble, front))
+        assert _rgb(_OP_LOGO_RGB) + b" RG" in strokes
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" not in strokes
+
+    def test_malformed_document_svg_falls_back_to_the_operator(self, tmp_path: Path) -> None:
+        """A broken document SVG cannot hide the configured fallback.
+
+        The resolver accepts an existing `.svg` file only when it parses
+        as SVG, so a malformed document logo falls through to the
+        operator's cover logo.
+        """
+        pytest.importorskip("weasyprint")
+        (tmp_path / "operator.svg").write_text(_svg_with_stroke(_OP_LOGO_RGB))
+        preamble = "titlepage: true\ntitlepage-logo: operator.svg\n"
+        front = "titlepage: true\ntitlepage-logo: broken.svg\n"
+        (tmp_path / "broken.svg").write_text("<svg><unclosed>")
+        strokes = pdf_stroke_colors(self._render(tmp_path, preamble, front))
+        assert _rgb(_OP_LOGO_RGB) + b" RG" in strokes, "the operator logo prints"
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" not in strokes
+        # The render itself succeeds; no blank box aborts it.
+        assert _page_texts(self._render(tmp_path, preamble, front))
+
+    def test_malformed_document_logo_without_a_fallback_renders_without_logo(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: true\n")
+        os.environ["WORK_DIR"] = str(tmp_path)
+        (tmp_path / "broken.svg").write_text("<not svg")
+        markdown = "---\ntitle: Ohnelogo\ntitlepage: true\ntitlepage-logo: broken.svg\n---\n\n# Körper\n"
+        pdf = _render_real(markdown)
+        assert pdf.startswith(b"%PDF")
+        assert b"/Subtype /Image" not in pdf
+
+    def test_large_document_logo_does_not_abort_the_render(self, tmp_path: Path) -> None:
+        """A big SVG rides after the pandoc run, not on the command line.
+
+        Linux caps one process argument at about 128 KiB, and a 110 KiB
+        SVG encodes to more than that. The builder therefore puts only a
+        short placeholder on the pandoc command line, and the renderer
+        injects the data URL afterwards.
+        """
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: true\n")
+        os.environ["WORK_DIR"] = str(tmp_path)
+        # The filler rides in an XML comment (no `--` inside), so the file
+        # stays a valid, well-formed SVG far past the argument limit.
+        filler = "x" * 200_000
+        (tmp_path / "big.svg").write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">'
+            f"<!-- {filler} -->"
+            '<circle cx="10" cy="10" r="8" fill="none" stroke="rgb(1,2,3)" stroke-width="2"/></svg>'
+        )
+        markdown = "---\ntitle: Riesigelogo\ntitlepage: true\ntitlepage-logo: big.svg\n---\n\n# Körper\n"
+        pdf = _render_real(markdown)
+        assert pdf.startswith(b"%PDF")
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" in pdf_stroke_colors(pdf), "the artwork reaches the page"
+
+    def test_document_logo_respects_the_renderer_base_dir(self, tmp_path: Path) -> None:
+        """A relative document logo follows the renderer's `base_dir`.
+
+        The renderer resolves one base directory for the document's assets
+        and passes it to the cover resolution, so the logo follows the
+        same base as the images of the document.
+        """
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, "titlepage: true\n")
+        (tmp_path / "relative.svg").write_text(_SVG_FIXTURE)
+        # No WORK_DIR: without the base_dir pass-through, the resolver
+        # would fall back to the current directory and miss the file.
+        pdf = weasyprint_backend.render_markdown_weasyprint(
+            "---\ntitle: Basisprobe\ntitlepage: true\ntitlepage-logo: relative.svg\n---\n\n# Körper\n",
+            base_dir=tmp_path,
+        )
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" in pdf_stroke_colors(pdf)
+
+
+class FooterSwitchTest:
+    """The document's `footer-logo` switch for the running footer.
+
+    `true` reuses the resolved cover artwork, `false` suppresses the
+    running logo while the cover keeps its own fallback, and an absent or
+    non-Boolean value keeps the current behavior. The operator's
+    `FOOTER_LOGO_SVG` override serves as the configured footer logo here;
+    its stroke color tells it apart from the document's artwork.
+    """
+
+    def _footer_logo(self, tmp_path: Path) -> Path:
+        footer = tmp_path / "op-footer.svg"
+        footer.write_text(_svg_with_stroke(_OP_FOOTER_RGB))
+        os.environ["FOOTER_LOGO_SVG"] = str(footer)
+        return footer
+
+    def _render(self, tmp_path: Path, front_matter: str) -> bytes:
+        self._footer_logo(tmp_path)
+        os.environ["WORK_DIR"] = str(tmp_path)
+        markdown = f"---\ntitle: Footerprobe\n{front_matter}---\n\n# Körper\n\nWeiterer Text.\n"
+        return _render_real(markdown)
+
+    def test_true_reuses_the_document_logo_without_a_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        (tmp_path / "cover.svg").write_text(_SVG_FIXTURE)
+        front = "titlepage-logo: cover.svg\nfooter-logo: true\n"
+        pdf = self._render(tmp_path, front)
+        assert len(_page_texts(pdf)) == 1, "no cover is requested"
+        strokes = pdf_stroke_colors(pdf)
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" in strokes, "the cover artwork runs in the footer"
+        assert _rgb(_OP_FOOTER_RGB) + b" RG" not in strokes, "the operator footer logo stays out"
+
+    def test_false_suppresses_the_running_footer_logo(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        strokes = pdf_stroke_colors(self._render(tmp_path, "footer-logo: false\n"))
+        assert _rgb(_OP_FOOTER_RGB) + b" RG" not in strokes
+        assert _rgb(_DOC_LOGO_RGB) + b" RG" not in strokes
+
+    def test_omitted_switch_keeps_the_operator_footer_logo(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        strokes = pdf_stroke_colors(self._render(tmp_path, ""))
+        assert _rgb(_OP_FOOTER_RGB) + b" RG" in strokes
+
+    def test_non_boolean_switch_keeps_the_operator_footer_logo(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        strokes = pdf_stroke_colors(self._render(tmp_path, 'footer-logo: "yes"\n'))
+        assert _rgb(_OP_FOOTER_RGB) + b" RG" in strokes
+
+    def test_false_keeps_the_cover_fallback(self, tmp_path: Path) -> None:
+        """The suppressed footer leaves the cover's fallback logo alone."""
+        pytest.importorskip("weasyprint")
+        self._footer_logo(tmp_path)
+        os.environ["WORK_DIR"] = str(tmp_path)
+        markdown = (
+            "---\ntitle: Fallbackprobe\ntitlepage: true\nfooter-logo: false\n---\n\n# Körper\n\nText.\n"
+        )
+        document = _layout_document(markdown, _print_args(markdown))
+        cover, body = document.pages[0], document.pages[1]
+        (cover_logo,) = [b for b in cover._page_box.descendants() if b.element_tag == "img"]
+        assert cover_logo.element.get("class") == "cover-logo"
+        assert not [b for b in body._page_box.descendants() if b.element_tag == "img"]
+
+    def test_true_prints_the_logo_on_portrait_and_landscape_pages(self, tmp_path: Path) -> None:
+        """The reused artwork keeps the centered footer slot on every page."""
+        pytest.importorskip("weasyprint")
+        self._footer_logo(tmp_path)
+        os.environ["WORK_DIR"] = str(tmp_path)
+        (tmp_path / "cover.svg").write_text(_SVG_FIXTURE)
+        markdown = (
+            "---\ntitle: Querprobe\ntitlepage-logo: cover.svg\nfooter-logo: true\n---\n\n"
+            "::: title-page\n:::\n\n# Erster Abschnitt\n\nText.\n\n<!-- landscape -->\n\n"
+            "Quertext.\n"
+        )
+        document = _layout_document(markdown, _print_args(markdown))
+        classes = [
+            [b.element.get("class") for b in page._page_box.descendants() if b.element_tag == "img"]
+            for page in document.pages
+        ]
+        assert classes == [["cover-logo"], ["footer-logo"], ["footer-logo"]]
+
+
+def test_later_yaml_block_cannot_set_the_document_options(tmp_path: Path) -> None:
+    """Only the leading front matter carries the new document settings."""
+    pytest.importorskip("weasyprint")
+    _write_preamble(tmp_path, "titlepage: true\n")
+    os.environ["WORK_DIR"] = str(tmp_path)
+    (tmp_path / "cover.svg").write_text(_SVG_FIXTURE)
+    (tmp_path / "evil.svg").write_text(_svg_with_stroke((255, 0, 255)))
+    footer = tmp_path / "op-footer.svg"
+    footer.write_text(_svg_with_stroke(_OP_FOOTER_RGB))
+    os.environ["FOOTER_LOGO_SVG"] = str(footer)
+    markdown = (
+        "---\ntitle: Textkörperprobe\ntitlepage: true\n"
+        'titlepage-color: "0a1a2f"\ntitlepage-logo: cover.svg\n---\n\n# Erster Abschnitt\n\n'
+        "---\n"
+        'titlepage-color: "00ff00"\n'
+        'titlepage-rule-color: "00ff00"\n'
+        'titlepage-text-color: "00ff00"\n'
+        "titlepage-logo: evil.svg\n"
+        "footer-logo: false\n"
+        "---\n\nWeiterer Text.\n"
+    )
+    fills = _fill_colors(_render_real(markdown))
+    assert _has_fill(fills, (0x0A, 0x1A, 0x2F)), "the leading front matter's color"
+    assert not _has_fill(fills, (0, 255, 0)), "the body block's color"
+    strokes = pdf_stroke_colors(_render_real(markdown))
+    assert _rgb(_DOC_LOGO_RGB) + b" RG" in strokes, "the leading front matter's logo"
+    assert _rgb((255, 0, 255)) + b" RG" not in strokes, "the body block's logo"
+    assert _rgb(_OP_FOOTER_RGB) + b" RG" in strokes, "the body block cannot suppress the footer"
+
+
 # Operator branding on the web route
 
 
@@ -754,16 +1059,22 @@ def test_web_render_ignores_document_branding_values(tmp_path: Path) -> None:
 
     The branding keys of the pad front matter are not on the metadata
     allowlist, so they never reach pandoc, and the resolver reads the
-    operator's custom preamble alone.
+    operator's custom preamble alone. The footer switch is a document
+    setting of the CLI path; the pad's value cannot suppress the operator
+    footer logo either.
     """
     pytest.importorskip("weasyprint")
     _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n')
+    footer = tmp_path / "op-footer.svg"
+    footer.write_text(_svg_with_stroke(_OP_FOOTER_RGB))
+    os.environ["FOOTER_LOGO_SVG"] = str(footer)
     markdown = (
         "---\ntitle: Padprobe\n"
         "titlepage: true\n"
         "titlepage-color: 123456\n"
         "titlepage-rule-color: 123456\n"
         "titlepage-logo: /etc/passwd\n"
+        "footer-logo: false\n"
         "weasyprint-brand:\n"
         '  accent: "123456"\n'
         '  link: "123456"\n'
@@ -780,10 +1091,9 @@ def test_web_render_ignores_document_branding_values(tmp_path: Path) -> None:
     fills = _fill_colors(pdf)
     assert _has_fill(fills, (0x00, 0x55, 0xFF)), "the operator accent"
     assert not _has_fill(fills, (0x12, 0x34, 0x56)), "no pad color reached the render"
-    # The pad's cover request is honored; the cover stays unbranded.
-    pages = _page_texts(pdf)
-    assert "Padprobe" in pages[0]
-    assert len(pages) == 2
+    strokes = pdf_stroke_colors(pdf)
+    assert _rgb(_OP_FOOTER_RGB) + b" RG" in strokes, "the operator footer logo"
+    assert _rgb(_DOC_LOGO_RGB) + b" RG" not in strokes, "the pad named no logo"
 
 
 def test_web_worker_prints_the_operator_branding(tmp_path: Path) -> None:
