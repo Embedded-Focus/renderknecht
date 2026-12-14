@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="$lang$">
+<html lang="$if(lang)$$lang$$else$en-US$endif$">
 <head>
 <meta charset="utf-8" />
 <meta name="generator" content="pandoc" />
@@ -71,7 +71,7 @@ $if(brand-tint)$
 </style>
 $endif$
 </head>
-<body class="markdown-body">
+<body class="markdown-body paragraph-align-$paragraph-alignment$">
 $if(cover-page)$
 $if(title)$
 <section class="title-page">

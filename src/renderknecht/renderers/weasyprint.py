@@ -420,6 +420,7 @@ WEB_METADATA_KEYS = frozenset(
         "author",
         "date",
         "lang",
+        "paragraph-alignment",
         "titlepage",
         "references",
         "link-citations",

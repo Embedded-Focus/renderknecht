@@ -93,6 +93,25 @@ def _render_pdf(markdown: str, args: list[str]) -> bytes:
     return _layout_document(markdown, args).write_pdf()
 
 
+@pytest.mark.parametrize(
+    ("setting", "expected_alignment"),
+    [(None, "left"), ("left", "left"), ("justify", "justify"), ("right", "left")],
+)
+def test_regular_paragraphs_align_and_hyphenate(setting: str | None, expected_alignment: str) -> None:
+    pytest.importorskip("weasyprint")
+    markdown = "---\nlang: de-AT\n---\n\n" + "Donaudampfschifffahrtsgesellschaft " * 14
+    arguments = determine_pandoc_print_arguments({"paragraph-alignment": setting})
+    document = _layout_document(markdown, arguments)
+    text_boxes = [
+        box
+        for box in document.pages[0]._page_box.descendants()
+        if box.element_tag == "p" and hasattr(box, "text")
+    ]
+    assert text_boxes
+    assert all(box.style["text_align_all"] == expected_alignment for box in text_boxes)
+    assert any(box.text.endswith("‐") for box in text_boxes)
+
+
 @pytest.mark.usefixtures("provide_env")
 class FooterLogoTest:
     """The optional operator-installed SVG logo in the footer center."""
@@ -112,9 +131,9 @@ class FooterLogoTest:
         logo.write_text(_SVG_FIXTURE)
         os.environ["FOOTER_LOGO_SVG"] = str(logo)
         args = determine_pandoc_print_arguments({})
-        idx = args.index("--variable")
-        name, _, payload = args[idx + 1].partition(":")
-        assert name == "footer-logo-svg"
+        payload = next(
+            arg.removeprefix("footer-logo-svg:") for arg in args if arg.startswith("footer-logo-svg:")
+        )
         scheme, _, encoded = payload.partition(",")
         assert scheme == "data:image/svg+xml;base64"
         assert base64.b64decode(encoded) == _SVG_FIXTURE.encode()
@@ -122,7 +141,7 @@ class FooterLogoTest:
     def test_print_arguments_carry_no_logo_variable_without_a_file(self, tmp_path: Path) -> None:
         os.environ["FOOTER_LOGO_SVG"] = str(tmp_path / "absent.svg")
         args = determine_pandoc_print_arguments({})
-        assert "--variable" not in args
+        assert not any(arg.startswith("footer-logo-svg:") for arg in args)
 
     def test_rendered_pdf_draws_the_logo_as_vector_art(self, tmp_path: Path) -> None:
         """The footer logo becomes vector paths, not a raster image.

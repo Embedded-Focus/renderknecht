@@ -382,6 +382,8 @@ def determine_pandoc_print_arguments(
         box, and a pad cannot choose it.
     """
     pandoc_args = _common_html_arguments(metadata, raw_html=raw_html, document_metadata=metadata_file is None)
+    paragraph_alignment = "justify" if (metadata or {}).get("paragraph-alignment") == "justify" else "left"
+    pandoc_args += ["--variable", f"paragraph-alignment:{paragraph_alignment}"]
     if metadata_file is not None:
         pandoc_args += ["--metadata-file", str(metadata_file)]
     if footer_logo := resolve_footer_logo():

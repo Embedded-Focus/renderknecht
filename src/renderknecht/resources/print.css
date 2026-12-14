@@ -115,6 +115,16 @@ html {
 
 body { margin: 0; }
 
+/* Keep the alignment of title blocks, captions, and specialized layouts. */
+p:where(:not(header *, nav *, .title-page *, table *, figure *, .columns-outer *)) {
+  text-align: left;
+  hyphens: auto;
+}
+
+.paragraph-align-justify p:where(:not(header *, nav *, .title-page *, table *, figure *, .columns-outer *)) {
+  text-align: justify;
+}
+
 /* ---------- Title block ------------------------------------------------- */
 
 header.title-block {

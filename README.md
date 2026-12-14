@@ -191,6 +191,17 @@ provides it. Without the font, the render falls back to Liberation Sans and
 keeps the layout. Code stays in the packaged monospace font of the image in
 every environment.
 
+### Paragraph alignment in WeasyPrint PDFs
+
+Set `paragraph-alignment: justify` in the document front matter to align
+regular paragraphs along both margins. Use `paragraph-alignment: left` for
+left alignment, which is the default. You can also set a default in
+`preamble.yaml`. The CLI and web service both accept the setting.
+
+Both settings enable automatic hyphenation when a dictionary is available.
+Set `lang` to the document language, for example `de-AT` for Austrian
+German. If you omit `lang`, the PDF uses US English for hyphenation.
+
 ### The footer logo of the WeasyPrint PDFs
 
 The WeasyPrint print path draws an optional company logo at the center of
