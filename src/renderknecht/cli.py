@@ -1,45 +1,18 @@
 import argparse
 import logging
-import os
 import subprocess
 import sys
 
+from .pdf_backend import (
+    PDF_BACKEND_ENV,
+    PDF_BACKENDS,
+    InvalidBackendError,
+    LatexUnavailableError,
+    require_latex_tools,
+    resolve_pdf_backend,
+)
 from .renderers import html, pandoc
 from .renderers import weasyprint as weasyprint_backend
-
-#: The PDF backends the CLI can pick. LaTeX renders through pandoc and the
-#: Eisvogel template, WeasyPrint through the bundled print template.
-PDF_BACKENDS = ("latex", "weasyprint")
-
-#: The environment variable that the deployments set to pick the PDF backend.
-#: The `--pdf-backend` flag wins over it.
-PDF_BACKEND_ENV = "PDF_BACKEND"
-
-
-class InvalidBackendError(ValueError):
-    """The environment names a PDF backend that the renderer does not know."""
-
-
-def resolve_pdf_backend(flag: str | None) -> str:
-    """Return the PDF backend that a PDF render uses.
-
-    The `--pdf-backend` flag wins over the `PDF_BACKEND` environment
-    variable. Without both, the backend is LaTeX.
-
-    :param flag: Value of the `--pdf-backend` flag, or None when the flag is
-        absent.
-    :returns: One of :data:`PDF_BACKENDS`.
-    :raises InvalidBackendError: if the environment names an unknown backend.
-    """
-    if flag is not None:
-        return flag
-    from_env = os.environ.get(PDF_BACKEND_ENV)
-    if from_env:
-        if from_env not in PDF_BACKENDS:
-            known = ", ".join(PDF_BACKENDS)
-            raise InvalidBackendError(f"Invalid {PDF_BACKEND_ENV}: {from_env!r}. Choose one of: {known}")
-        return from_env
-    return "latex"
 
 
 def main() -> None:
@@ -55,7 +28,7 @@ def main() -> None:
         "--pdf-backend",
         choices=PDF_BACKENDS,
         default=None,
-        help="PDF backend: 'latex' (default) or 'weasyprint'. "
+        help="PDF backend: 'weasyprint' (default) or 'latex'. "
         f"The flag wins over the {PDF_BACKEND_ENV} environment variable. "
         "PDF output only.",
     )
@@ -80,6 +53,7 @@ def main() -> None:
             if backend == "weasyprint":
                 result = weasyprint_backend.render_markdown_weasyprint(markdown_content)
             else:
+                require_latex_tools()
                 result = pandoc.render_markdown(markdown_content, [])
         sys.stdout.buffer.write(result)
     except subprocess.CalledProcessError as e:
@@ -89,7 +63,7 @@ def main() -> None:
     except FileNotFoundError as e:
         logging.error(f"Missing external tool: {e}")
         sys.exit(1)
-    except weasyprint_backend.MissingBackendError as e:
+    except (weasyprint_backend.MissingBackendError, LatexUnavailableError) as e:
         logging.error(str(e))
         sys.exit(1)
     except (

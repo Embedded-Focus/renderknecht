@@ -231,8 +231,8 @@ RUN wget -q -O /tmp/eisvogel.tar.gz \
     && tar xzf /tmp/eisvogel.tar.gz --strip-components=1 -C ${TEMPLATES_DIR} Eisvogel-${EISVOGEL_VERSION}/eisvogel.latex \
     && rm /tmp/eisvogel.tar.gz
 
-# The standard image supports both PDF backends from the same CLI.
-RUN uv sync --locked --no-dev --no-cache --extra weasyprint
+# The opt-in LaTeX image supports both PDF backends.
+RUN uv sync --locked --no-dev --no-cache --extra latex --extra weasyprint
 
 # The WeasyPrint builder is the common builder with the locked optional extra
 # synced into the same venv. TeX Live, Eisvogel and the TeX-only filters stay
@@ -396,9 +396,13 @@ RUN chmod +x /usr/local/bin/entrypoint
 # Serve mode loads the Flask app that entrypoint.sh names, like in the
 # LaTeX image. Keep the --app value equal to the one in entrypoint.sh.
 RUN flask --app renderknecht.web routes | grep -q '/pdf/<pad_id>'
+RUN test ! -d /opt/texlive \
+    && ! command -v xelatex \
+    && ! command -v pdflatex \
+    && ! command -v pandoc-latex-environment
 ENTRYPOINT ["/usr/local/bin/entrypoint"]
 
-FROM base AS runtime
+FROM base AS runtime-latex
 
 LABEL org.opencontainers.image.authors="Rainer Poisel <rainer@honeytreelabs.com>"
 
@@ -599,3 +603,6 @@ RUN chmod +x /usr/local/bin/entrypoint
 # build. Keep the --app value equal to the one in entrypoint.sh.
 RUN flask --app renderknecht.web routes | grep -q '/pdf/<pad_id>'
 ENTRYPOINT ["/usr/local/bin/entrypoint"]
+
+# A build without an explicit target uses the TeX-free runtime.
+FROM runtime-weasyprint AS runtime

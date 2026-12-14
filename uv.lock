@@ -863,11 +863,13 @@ dependencies = [
     { name = "gunicorn" },
     { name = "h11" },
     { name = "httpx" },
-    { name = "pandoc-latex-environment" },
     { name = "pyyaml" },
 ]
 
 [package.optional-dependencies]
+latex = [
+    { name = "pandoc-latex-environment" },
+]
 weasyprint = [
     { name = "weasyprint" },
 ]
@@ -887,11 +889,11 @@ requires-dist = [
     { name = "gunicorn", specifier = ">=23.0.0" },
     { name = "h11", specifier = ">=0.16.0" },
     { name = "httpx", specifier = ">=0.28.0" },
-    { name = "pandoc-latex-environment", specifier = ">=1.2.1.0" },
+    { name = "pandoc-latex-environment", marker = "extra == 'latex'", specifier = ">=1.2.1.0" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "weasyprint", marker = "extra == 'weasyprint'", specifier = ">=70.0" },
 ]
-provides-extras = ["weasyprint"]
+provides-extras = ["latex", "weasyprint"]
 
 [package.metadata.requires-dev]
 dev = [

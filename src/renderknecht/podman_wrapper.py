@@ -9,15 +9,13 @@ Usage: renderknecht-wrapper [--format {pdf,html}] [--pdf-backend {latex,weasypri
 
 Render a Markdown document inside the renderknecht container image.
 Reads from stdin, writes the rendered document to stdout. The default
-format is PDF, and the default PDF backend is LaTeX. `--format html`
+format is PDF, and the default PDF backend is WeasyPrint. `--format html`
 produces a standalone HTML page instead; write it next to the input file,
 so relative image references resolve.
 
-The WeasyPrint PDF backend needs no TeX in the container. Choose it with
-`--pdf-backend weasyprint`, or set PDF_BACKEND=weasyprint for every
-render. The container image must carry the backend: the standard image
-carries both, the slim image (build target `runtime-weasyprint`) carries
-WeasyPrint only.
+For LaTeX, run `make build-latex`, then select its image and backend:
+
+  RENDERKNECHT_IMAGE=renderknecht:latex renderknecht-wrapper --pdf-backend latex < input.md > output.pdf
 
 All options after the image name pass through to the renderer, e.g.:
 

@@ -8,6 +8,7 @@ import flask
 import httpx
 from flask import Flask
 
+from ..pdf_backend import InvalidBackendError, LatexUnavailableError, require_latex_tools, resolve_pdf_backend
 from ..renderers import hugo, pandoc
 from ..util import yaml
 from .constants import JOB_TEMP_DIR_ENV
@@ -108,10 +109,13 @@ def create_app() -> Flask:
         rsp: httpx.Response | None = None
         tmp_files: pandoc.TemporaryFiles = []
         try:
+            backend = resolve_pdf_backend(None)
+            if backend == "latex":
+                require_latex_tools()
             rsp = httpx.get(f"http://app:3000/{pad_id}/download")
             rsp.raise_for_status()
 
-            if os.environ.get("PDF_BACKEND") == "weasyprint":
+            if backend == "weasyprint":
                 pdf = _render_weasyprint_job(rsp.text)
                 if pdf is None:
                     return _error_response("The PDF render failed. Check the server log for details.", 500)
@@ -120,6 +124,8 @@ def create_app() -> Flask:
             response = flask.make_response(pdf, 200)
             response.headers["Content-Type"] = "application/pdf"
             return response
+        except (InvalidBackendError, LatexUnavailableError) as error:
+            return _error_response(str(error), 500)
         except subprocess.CalledProcessError as e:
             app.logger.error(f"exitcode = {e.returncode}; {e.output} {e.stderr}")
             return flask.make_response(

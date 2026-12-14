@@ -268,9 +268,12 @@ def test_web_render_restricts_pandoc_inputs() -> None:
 # Web route
 
 
-def test_pdf_route_defaults_to_latex_backend(app: Flask, fake_pad: None) -> None:
-    os.environ.pop("PDF_BACKEND", None)
-    with patch("renderknecht.web.pandoc.render_markdown", return_value=b"%PDF-latex") as render_pdf:
+def test_pdf_route_uses_latex_when_requested(app: Flask, fake_pad: None) -> None:
+    os.environ["PDF_BACKEND"] = "latex"
+    with (
+        patch("renderknecht.web.require_latex_tools"),
+        patch("renderknecht.web.pandoc.render_markdown", return_value=b"%PDF-latex") as render_pdf,
+    ):
         response = app.test_client().get("/pdf/somepad")
     render_pdf.assert_called_once()
     assert response.status_code == 200
@@ -278,14 +281,29 @@ def test_pdf_route_defaults_to_latex_backend(app: Flask, fake_pad: None) -> None
     assert response.headers["Content-Type"] == "application/pdf"
 
 
-def test_pdf_route_weasyprint_backend_returns_pdf(app: Flask, fake_pad: None) -> None:
-    os.environ["PDF_BACKEND"] = "weasyprint"
+def test_pdf_route_defaults_to_weasyprint(app: Flask, fake_pad: None) -> None:
+    os.environ.pop("PDF_BACKEND", None)
     with patch("renderknecht.web._render_weasyprint_job", return_value=b"%PDF-weasy") as job:
         response = app.test_client().get("/pdf/somepad")
     job.assert_called_once_with("# Pad\n\nHello.\n")
     assert response.status_code == 200
     assert response.data == b"%PDF-weasy"
     assert response.headers["Content-Type"] == "application/pdf"
+
+
+def test_pdf_route_rejects_an_invalid_backend(app: Flask, fake_pad: None) -> None:
+    os.environ["PDF_BACKEND"] = "invalid"
+    response = app.test_client().get("/pdf/somepad")
+    assert response.status_code == 500
+    assert b"Invalid PDF_BACKEND" in response.data
+
+
+def test_pdf_route_explains_how_to_enable_missing_latex(app: Flask, fake_pad: None) -> None:
+    os.environ["PDF_BACKEND"] = "latex"
+    with patch("renderknecht.pdf_backend.which", return_value=None):
+        response = app.test_client().get("/pdf/somepad")
+    assert response.status_code == 500
+    assert b"make build-latex" in response.data
 
 
 def test_pdf_route_weasyprint_failure_is_a_controlled_error(app: Flask, fake_pad: None) -> None:

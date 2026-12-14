@@ -29,8 +29,8 @@ Used (minimum) versions can be found in pyproject.toml.
   HTML. Render it before and after changes to templates, fonts, or print CSS
   and compare the results. Keep generated outputs out of Git.
 - `Dockerfile.renderknecht`: container image build; the default (last) target
-  `runtime` is the LaTeX image, `runtime-weasyprint` is the slim image without
-  TeX that defaults to the WeasyPrint backend
+  `runtime` uses `runtime-weasyprint` without TeX.
+  `runtime-latex` is the opt-in image built by `make build-latex`.
 - `compose.yaml`: full stack (HedgeDoc + PlantUML + renderknecht + Caddy reverse proxy)
 - `entrypoint.sh`: auto-detects render mode (stdin pipe) vs serve mode (Flask)
 - `pyproject.toml`: project configuration and dependencies
@@ -228,7 +228,7 @@ it.
 `--pdf-backend weasyprint` renders the PDF through `renderers/weasyprint.py`.
 pandoc still does the Markdown-to-HTML conversion; WeasyPrint prints the
 result with `resources/pdf-template.html` and `resources/print.css`. The CLI
-flag wins over `PDF_BACKEND`, and the default backend stays LaTeX. The
+flag wins over `PDF_BACKEND`, and the default backend is WeasyPrint. The
 backend is an optional dependency (`[project.optional-dependencies]`); the
 renderer imports the library lazily and raises `MissingBackendError` with an
 install hint when it is absent.

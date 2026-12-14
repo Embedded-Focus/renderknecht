@@ -6,11 +6,18 @@ GIT_HASH ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-24s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: build
-build: ## Build container image
+.PHONY: build build-latex
+build: ## Build the standard image with WeasyPrint
 	$(RUNTIME) build \
 		--build-arg GIT_HASH=$(GIT_HASH) \
 		-t renderknecht:latest \
+		-f Dockerfile.renderknecht .
+
+build-latex: ## Build the optional image with LaTeX and WeasyPrint
+	$(RUNTIME) build \
+		--build-arg GIT_HASH=$(GIT_HASH) \
+		--target runtime-latex \
+		-t renderknecht:latex \
 		-f Dockerfile.renderknecht .
 
 test: ## Run tests

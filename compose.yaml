@@ -40,14 +40,16 @@ services:
     image: plantuml/plantuml-server:jetty-v1.2025.0
     restart: always
   renderknecht:
-    image: renderknecht:latest
+    image: ${RENDERKNECHT_IMAGE:-renderknecht:latest}
     build:
       context: .
       dockerfile: Dockerfile.renderknecht
+      target: ${RENDERKNECHT_TARGET:-runtime}
       args:
         GIT_HASH: ${GIT_HASH:-unknown}
     environment:
       !!merge <<: *common-env
+      PDF_BACKEND: ${PDF_BACKEND:-weasyprint}
     volumes:
     - uploads:/hedgedoc/public/uploads:ro
 

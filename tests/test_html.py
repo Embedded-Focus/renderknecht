@@ -855,11 +855,14 @@ def test_vendored_stylesheets_are_bundled_and_licensed() -> None:
 def test_cli_default_renders_pdf(
     monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture
 ) -> None:
+    monkeypatch.delenv("PDF_BACKEND", raising=False)
     monkeypatch.setattr("sys.argv", ["renderknecht", "# Hello\n"])
-    with patch("renderknecht.cli.pandoc.render_markdown", return_value=b"%PDF-1.7") as render_pdf:
+    with patch(
+        "renderknecht.cli.weasyprint_backend.render_markdown_weasyprint", return_value=b"%PDF-1.7"
+    ) as render_pdf:
         cli_main()
 
-    render_pdf.assert_called_once_with("# Hello\n", [])
+    render_pdf.assert_called_once_with("# Hello\n")
     assert capsysbinary.readouterr().out == b"%PDF-1.7"
 
 

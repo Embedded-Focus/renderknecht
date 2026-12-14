@@ -48,14 +48,14 @@ pytestmark = pytest.mark.usefixtures("provide_env")
 # Backend selection
 
 
-def test_resolve_pdf_backend_defaults_to_latex() -> None:
+def test_resolve_pdf_backend_defaults_to_weasyprint() -> None:
     os.environ.pop("PDF_BACKEND", None)
-    assert resolve_pdf_backend(None) == "latex"
+    assert resolve_pdf_backend(None) == "weasyprint"
 
 
 def test_resolve_pdf_backend_reads_environment() -> None:
-    os.environ["PDF_BACKEND"] = "weasyprint"
-    assert resolve_pdf_backend(None) == "weasyprint"
+    os.environ["PDF_BACKEND"] = "latex"
+    assert resolve_pdf_backend(None) == "latex"
 
 
 def test_resolve_pdf_backend_flag_wins_over_environment() -> None:
@@ -117,6 +117,16 @@ def test_cli_invalid_environment_backend_exits_nonzero(
         cli_main()
     assert exc.value.code == 1
     assert "groff" in caplog.text
+
+
+def test_cli_explains_how_to_enable_missing_latex(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("sys.argv", ["renderknecht", "--pdf-backend", "latex", "# Text"])
+    with patch("renderknecht.pdf_backend.which", return_value=None), pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 1
+    assert "make build-latex" in caplog.text
 
 
 def test_cli_missing_weasyprint_dependency_exits_nonzero_with_message(

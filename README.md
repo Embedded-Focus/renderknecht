@@ -96,12 +96,12 @@ Two backends make PDFs. Both read the same Markdown, run the same diagram
 renderers, and keep citations and cross-references. They differ in how they
 typeset the page.
 
-The LaTeX backend is the default. pandoc writes LaTeX, and XeTeX prints it
+The LaTeX backend is optional. pandoc writes LaTeX, and XeTeX prints it
 with the eisvogel template. Use it for documents that need a cover page, a
 watermark, raw TeX, custom LaTeX environments, sheets of another size, or
 advanced math.
 
-The WeasyPrint backend is opt-in. pandoc writes HTML, and WeasyPrint prints
+WeasyPrint is the default PDF backend. pandoc writes HTML, and WeasyPrint prints
 it on A4 pages with a dedicated print stylesheet. A PDF from this backend
 has a title block, page numbers, a table of contents with page references,
 PDF bookmarks, links, citations, figures, tables, and code. Mermaid
@@ -124,7 +124,9 @@ Render the same [reference document](examples/rendering-reference.md) with
 both PDF backends and the HTML exporter to compare the layouts:
 
 ```sh
-renderknecht-wrapper --pdf-backend latex < examples/rendering-reference.md > reference-latex.pdf
+make build-latex
+RENDERKNECHT_IMAGE=renderknecht:latex renderknecht-wrapper --pdf-backend latex \
+    < examples/rendering-reference.md > reference-latex.pdf
 renderknecht-wrapper --pdf-backend weasyprint < examples/rendering-reference.md > reference-weasyprint.pdf
 renderknecht-wrapper --format html < examples/rendering-reference.md > reference.html
 ```
@@ -154,14 +156,14 @@ Or choose it for every render with the environment:
 PDF_BACKEND=weasyprint renderknecht-wrapper < input.md > output.pdf
 ```
 
-The flag wins over the environment variable. The default backend is LaTeX.
+The flag wins over the environment variable. The default backend is WeasyPrint.
 `--pdf-backend` only applies to PDF output; a render rejects it together
 with `--format html`.
 
 ### Installing the WeasyPrint backend
 
-The standard image built by `make build` includes both PDF backends.
-Use `renderknecht-wrapper --pdf-backend weasyprint` to select WeasyPrint.
+The standard image built by `make build` includes WeasyPrint without
+TeX Live, Eisvogel, or the LaTeX filter.
 For local renders outside the container, install the optional extra:
 
 ```sh
@@ -229,23 +231,21 @@ component example](examples/premium-components.md) demonstrates every
 component, and the [migration guide](examples/migrate-to-premium.md) maps
 the syntax patterns of the premium reference tool to this syntax.
 
-### The slim image
+### Installing the optional LaTeX backend
 
-The slim image carries the WeasyPrint backend and no TeX. It still carries
-pandoc, GraphViz, and Mermaid (Chromium). Build it from the same
-`Dockerfile.renderknecht`:
+Build the image that carries both backends and select LaTeX explicitly.
 
 ```sh
-docker build -f Dockerfile.renderknecht --target runtime-weasyprint \
-    -t renderknecht:slim .
-RENDERKNECHT_IMAGE=renderknecht:slim renderknecht-wrapper \
-    --pdf-backend weasyprint < input.md > output.pdf
+make build-latex                  # use RUNTIME=docker if needed
+RENDERKNECHT_IMAGE=renderknecht:latex renderknecht-wrapper \
+    --pdf-backend latex < input.md > output.pdf
 ```
 
-The slim image sets `PDF_BACKEND=weasyprint`, so a render inside it uses
-WeasyPrint by default. It cannot render LaTeX documents; such a render
-stops with an error about the missing template. The standard image keeps
-everything and defaults to LaTeX.
+For local LaTeX renders, install `renderknecht[latex]`, a supported TeX
+engine, and the Eisvogel template in Pandoc's data directory. Install the
+LaTeX packages that your documents require. The container target
+`runtime-latex` includes the tested toolchain. The existing
+`runtime-weasyprint` target remains an alias for the TeX-free build path.
 
 ### Asset rules of the WeasyPrint backend
 
@@ -679,20 +679,19 @@ The HedgeDoc uploads volume is shared with the renderknecht service, so images
 uploaded to HedgeDoc are embedded in the PDF automatically — no additional
 configuration required.
 
-Set `PDF_BACKEND=weasyprint` for the renderknecht service to render its
-`/pdf/<pad_id>` route with the WeasyPrint backend:
+The `/pdf/<pad_id>` route uses WeasyPrint by default. To build and serve
+with LaTeX, select the image target and backend when starting Compose.
 
-```yaml
-  renderknecht:
-    environment:
-      PDF_BACKEND: weasyprint
+```sh
+RENDERKNECHT_TARGET=runtime-latex RENDERKNECHT_IMAGE=renderknecht:latex \
+    PDF_BACKEND=latex docker compose up --build -d
 ```
 
 A WeasyPrint render for the web route runs in its own worker process with a
 time limit and a memory limit. A pad that renders too long, or that loads
 an asset outside the uploads volume, gets an error response. The route
-renders no diagrams; diagram blocks become a note in the PDF. LaTeX stays
-the default for the route when the variable is not set.
+renders no diagrams. Diagram blocks become a note in the PDF. Use the
+opt-in LaTeX deployment if your pads need the LaTeX diagram path.
 
 ## Advanced: resource overrides
 
@@ -707,7 +706,7 @@ The wrapper exposes the same override mechanism as the container directly:
 | `MERMAID_ARGS` | Extra arguments for `mmdc`, for example to change the page fit. You can use this inside the container only |
 | `MERMAID_PUPPETEER_CONFIG` | Path to a different puppeteer configuration file. You can use this inside the container only |
 | `PDF_ENGINE` | LaTeX engine that makes the PDF, for example `pdflatex`. The default is `xelatex`. You can use this inside the container only |
-| `PDF_BACKEND` | PDF backend: `latex` (default) or `weasyprint`. The `--pdf-backend` flag wins over it. The wrapper passes the host value into the container |
+| `PDF_BACKEND` | PDF backend: `weasyprint` (default) or `latex`. The `--pdf-backend` flag wins over it. The wrapper passes the host value into the container |
 | `WEASYPRINT_TIMEOUT` | Wall-clock deadline of one WeasyPrint render in the web service, in seconds. The default is `120`. You can use this inside the container only |
 | `WEASYPRINT_MEM_LIMIT` | Memory limit of the WeasyPrint worker process and its subprocesses, in MiB of writable memory (data segment). The default is `1024`. You can use this inside the container only |
 | `WEASYPRINT_UPLOADS_DIR` | Directory that the WeasyPrint worker treats as the HedgeDoc uploads volume. The default is `/hedgedoc/public/uploads`. You can use this inside the container only |
@@ -747,11 +746,10 @@ These items are known and open. None of them blocks a render today.
 - **Full npm pinning.** The build pins mermaid-cli and mermaid only. npm picks
   the newest matching build of every package that mermaid-cli needs. A
   committed `package-lock.json` with `npm ci` would pin the whole tree.
-- **Image size.** The standard image is about 2.5 GB uncompressed. TeX Live comes
-  from the frozen upstream archive with a short package list, so the TeX tree is
-  no longer the largest part. The slim image (build target
-  `runtime-weasyprint`) drops TeX Live and the LaTeX-only Python packages, which
-  saves about 270 MB. The largest remaining parts are the diagram toolchain:
+- **Image size.** The standard image omits TeX Live and the LaTeX filter.
+  The opt-in LaTeX image adds TeX Live from a frozen upstream archive and
+  includes a short package list. The largest parts of the standard image
+  are in the diagram toolchain:
   Node.js and Chromium alone account for over 500 MB. Making Mermaid optional
   would shrink a deployment further.
 - **TeX Live version.** The image installs TeX Live 2024, the release that
