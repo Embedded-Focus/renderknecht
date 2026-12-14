@@ -997,10 +997,11 @@ def resolve_cover_switch(document: object, preamble: object) -> bool | None:
     when no explicit `titlepage` Boolean applies. The filter sees Pandoc's
     parsed blocks, so a fence quoted inside a code example never prints a
     cover, and the bracketed `::: {.title-page}` form and a longer fence
-    such as `:::: title-page` count like the plain form. To keep the
-    filter's deference working, the argument builder carries a resolved
-    Boolean back into the `titlepage` metadata when one of the two levels
-    above decided.
+    such as `:::: title-page` count like the plain form. The argument
+    builder always carries the resolved state back into the `titlepage`
+    metadata: a Boolean for a decision, and a non-Boolean defer value
+    otherwise, so a YAML block in the document body cannot hand the filter
+    a switch value of its own.
 
     The bundled preamble's `titlepage: true` never reaches this function:
     the print path strips the key from the bundled preamble, because a

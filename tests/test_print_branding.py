@@ -677,6 +677,53 @@ class BodyMetadataTest:
         pages = _page_texts(_render_pdf(markdown, _print_args(markdown)))
         assert len(pages) == 1
 
+    def test_body_switch_does_not_reach_the_undecided_filter(self, tmp_path: Path) -> None:
+        """The defer value, not body YAML, decides the legacy level.
+
+        When neither the front matter nor the custom preamble carries a
+        Boolean, the builder sends the non-Boolean defer value as
+        `--metadata titlepage`, which overrides every parsed value. A body
+        `titlepage: false` therefore cannot suppress a legacy cover, and a
+        body `titlepage: true` cannot request a cover on its own.
+        """
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        suppressor = (
+            "---\ntitle: Nachsatzverneinung\n---\n\n::: title-page\n:::\n\n"
+            "---\ntitlepage: false\n---\n\n# Körper\n"
+        )
+        pages = _page_texts(_render_real(suppressor))
+        assert len(pages) == 2, "the body false cannot suppress the legacy cover"
+        # The helper's text extraction clips glyphs, so the check stays on
+        # the extractable prefix of the cover title.
+        assert "Nachsat" in pages[0]
+
+        requester = (
+            "---\ntitle: Nachsatzforderung\n---\n\n# Körper\n\n---\ntitlepage: true\n---\n\nWeiterer Text.\n"
+        )
+        pages = _page_texts(_render_real(requester))
+        assert len(pages) == 1, "the body true cannot request a cover"
+        assert "Nachsat" in pages[0]
+
+    def test_decided_switches_still_override_body_yaml(self, tmp_path: Path) -> None:
+        """A Boolean rides as `--metadata` and beats body YAML both ways."""
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        suppressed = (
+            "---\ntitle: Vorsatzverneinung\ntitlepage: false\n---\n\n::: title-page\n:::\n\n"
+            "---\ntitlepage: true\n---\n\n# Körper\n"
+        )
+        pages = _page_texts(_render_real(suppressed))
+        assert len(pages) == 1
+        assert "Vorsat" in pages[0], "the front-matter false beats the body true"
+
+        requested = (
+            "---\ntitle: Vorsatzforderung\ntitlepage: true\n---\n\n---\ntitlepage: false\n---\n\n# Körper\n"
+        )
+        pages = _page_texts(_render_real(requested))
+        assert len(pages) == 2
+        assert "Vorsat" in pages[0], "the front-matter true beats the body false"
+
     def test_other_body_metadata_still_reaches_pandoc(self, tmp_path: Path) -> None:
         """The clearing keeps the keys the print path does not own."""
         pytest.importorskip("weasyprint")
@@ -812,9 +859,20 @@ def test_web_worker_honors_a_pad_cover_request_and_suppression(tmp_path: Path) -
     assert "Betriebstitel" in pages[0]
 
 
-def test_cover_settings_defaults_defer_to_the_legacy_block() -> None:
-    """The default state decides nothing; the filter then owns the cover."""
+def test_cover_settings_defaults_send_the_defer_value() -> None:
+    """An undecided switch rides as the defer value, never as body YAML.
+
+    The builder always sends `--metadata titlepage`, so a YAML block in the
+    document body cannot hand the filter a switch value of its own: a
+    Boolean for a decision, the defer value otherwise.
+    """
+    from renderknecht.util.pandoc_wrapper import COVER_SWITCH_DEFER, cover_switch_metadata
+
     assert CoverSettings() == CoverSettings(switch=None)
     args = determine_pandoc_print_arguments({}, cover=CoverSettings())
+    assert args[args.index("--metadata") + 1] == f"titlepage:{COVER_SWITCH_DEFER}"
     assert "cover-page" not in _variables(args)
-    assert "--metadata" not in args
+
+    assert cover_switch_metadata(True) == "true"
+    assert cover_switch_metadata(False) == "false"
+    assert cover_switch_metadata(None) == COVER_SWITCH_DEFER

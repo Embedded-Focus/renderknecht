@@ -342,9 +342,10 @@ def resolve_cover_settings(metadata: dict) -> CoverSettings:
     Boolean and the custom preamble's. When neither applies, the switch
     stays None and the premium filter decides from the legacy
     `::: title-page` blocks during the pandoc run, on Pandoc's parsed
-    blocks. The argument builder carries a resolved Boolean back into the
-    `titlepage` metadata, so the filter defers whenever this function
-    decided.
+    blocks. The argument builder always carries the switch into the
+    `titlepage` metadata, a Boolean for a decision and the defer value
+    otherwise, so a YAML block in the document body cannot reach the
+    filter through that key.
 
     The cover colors and the logo are operator settings: they are read from
     the custom preamble alone, never from the document, so a pad cannot

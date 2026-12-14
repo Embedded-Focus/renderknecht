@@ -45,8 +45,10 @@ class CoverSettings:
     :var switch: The explicit Boolean of the cover switch, or None. True and
         False are decided levels (the document's front matter or the
         operator's custom preamble); the builder turns them into the
-        `cover-page` variable and the `titlepage` metadata that the filter
-        defers to. None leaves the decision to the filter's legacy scan.
+        `cover-page` variable and a `titlepage` Boolean for the filter.
+        None makes the builder send the defer value
+        (:data:`COVER_SWITCH_DEFER`), which tells the filter to decide from
+        the parsed legacy `::: title-page` divs.
     :var color: Cover page background as `#rrggbb`, or None to keep the page
         background.
     :var rule_color: Color of the rule above the title group as `#rrggbb`,
@@ -62,6 +64,30 @@ class CoverSettings:
     rule_color: str | None = None
     text_color: str | None = None
     logo_path: Path | None = None
+
+
+#: The non-Boolean `titlepage` metadata value for a render whose cover is
+#: undecided. The argument builder always sends `--metadata titlepage`, so
+#: a YAML block in the document body can never reach the filter through
+#: that key: pandoc merges command-line metadata into the same map as
+#: parsed metadata, and the command-line value wins. A Boolean tells the
+#: filter the decision; this value tells it to defer to the parsed legacy
+#: `::: title-page` divs.
+COVER_SWITCH_DEFER = "legacy"
+
+
+def cover_switch_metadata(switch: bool | None) -> str:
+    """Return the `titlepage` metadata value that carries the switch to the filter.
+
+    :param switch: The resolved switch: True or False for an explicit
+        decision, None when the legacy div decides.
+    :returns: The value for `--metadata titlepage:<value>`: `true` or
+        `false`, which pandoc hands to Lua as a plain boolean, or
+        :data:`COVER_SWITCH_DEFER`, which arrives as a string.
+    """
+    if switch is None:
+        return COVER_SWITCH_DEFER
+    return "true" if switch else "false"
 
 
 #: Template variable names that the print path owns. Pandoc exposes document
@@ -337,14 +363,15 @@ def determine_pandoc_print_arguments(
         document's YAML metadata blocks are not parsed, so an untrusted
         document cannot carry metadata in its body. The CLI render leaves
         this unset and keeps front-matter metadata.
-    :param cover: The resolved cover state of the render. A True switch adds
-        the `cover-page` variable that the print template gates the cover
-        section on; a decided switch (True or False) also rides as
-        `titlepage` metadata, so the premium filter defers its legacy
-        `::: title-page` scan. The normalized cover colors and the cover
-        logo travel as variables whenever a cover can still print; the
-        cover logo falls back to the operator footer logo when the cover's
-        own SVG is unavailable.
+    :param cover: The resolved cover state of the render. The switch always
+        rides as `titlepage` metadata: `true` or `false` for an explicit
+        decision (which also adds the `cover-page` variable that the print
+        template gates the cover section on), and the defer value
+        :data:`COVER_SWITCH_DEFER` otherwise, so the premium filter decides
+        from the legacy `::: title-page` blocks. The normalized cover
+        colors and the cover logo travel as variables whenever a cover can
+        still print; the cover logo falls back to the operator footer logo
+        when the cover's own SVG is unavailable.
     :param brand_palette: The operator's body brand colors (`accent`, `link`,
         `tint`) as `#rrggbb` values, or None to keep the shipped palette.
         The values become CSS custom properties that the print stylesheets
@@ -367,13 +394,12 @@ def determine_pandoc_print_arguments(
         pandoc_args += ["--variable", f"footer-logo-svg:data:image/svg+xml;base64,{encoded}"]
     if cover.switch is True:
         pandoc_args += ["--variable", "cover-page:true"]
-    if cover.switch is not None:
-        # The premium filter consumes the legacy cover blocks and raises the
-        # `cover-page` flag for them, but only when no explicit Boolean
-        # applies. The resolved value therefore rides along even when it is
-        # only the operator's: without it, a legacy block could resurrect a
-        # cover that the operator suppressed.
-        pandoc_args += ["--metadata", f"titlepage:{'true' if cover.switch else 'false'}"]
+    # The switch always rides as command-line metadata: a Boolean for an
+    # explicit decision, the defer value otherwise. Pandoc merges
+    # command-line metadata into the same map as parsed metadata, and the
+    # command-line value wins, so a YAML block in the document body can
+    # never hand the filter a switch value of its own.
+    pandoc_args += ["--metadata", f"titlepage:{cover_switch_metadata(cover.switch)}"]
     for name, value in (
         ("cover-color", cover.color),
         ("cover-rule-color", cover.rule_color),

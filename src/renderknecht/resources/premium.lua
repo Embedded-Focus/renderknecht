@@ -452,9 +452,10 @@ function Pandoc(doc)
   -- pass covers the body blocks of a CLI render. The names mirror
   -- RESERVED_PRINT_VARIABLES in util/pandoc_wrapper.py; the branding test
   -- compares both lists. `titlepage` is not in the list: the map cannot
-  -- tell the renderer's `--metadata` value from a parsed one, and the
-  -- command-line value already overrides every parsed value, body blocks
-  -- included, so the switch survives the body bypass on its own.
+  -- tell the renderer's `--metadata` value from a parsed one. The builder
+  -- always sends the command-line value, so clearing the key would erase
+  -- the resolved decision; the command-line value overrides every parsed
+  -- one, body blocks included, on its own.
   local reserved_metadata = {
     "cover-page", "cover-color", "cover-rule-color", "cover-text-color",
     "cover-logo-svg", "footer-logo-svg",
@@ -475,11 +476,11 @@ function Pandoc(doc)
   end
   doc.blocks = kept
   -- Pandoc hands a metadata Boolean to Lua as a plain boolean; every other
-  -- value arrives in another shape. When an explicit Boolean decided, the
-  -- renderer's `--metadata` value is the one left in the map, so the check
-  -- covers the document's switch and the operator's alike. When none
-  -- decided, a body block's own Boolean counts as the document's metadata,
-  -- like a body `title` does.
+  -- value arrives in another shape. The builder always sends
+  -- `--metadata titlepage`, and the command-line value overrides every
+  -- parsed value, body blocks included: a Boolean here is therefore the
+  -- renderer's own resolved decision, and a string is the defer value
+  -- that leaves the cover to the legacy blocks consumed above.
   local switch = doc.meta["titlepage"]
   if legacy_cover and type(switch) ~= "boolean" then
     doc.meta["cover-page"] = pandoc.MetaBool(true)
