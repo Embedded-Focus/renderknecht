@@ -38,6 +38,7 @@ from renderknecht.util.pandoc_wrapper import (
 )
 from tests.pdf_helpers import pdf_stroke_colors
 from tests.test_premium_print_features import (
+    _ROOT,
     _SVG_FIXTURE,
     _fill_colors,
     _page_texts,
@@ -601,6 +602,97 @@ class CliMetadataGuardTest:
         _, metadata = html.prepare_markdown_html(markdown)
         assert not set(metadata) & RESERVED_PRINT_VARIABLES
         assert metadata["title"] == "T"
+
+
+class BodyMetadataTest:
+    """A YAML block in the document body cannot fake the print variables.
+
+    Pandoc parses body YAML blocks into the same metadata map as the front
+    matter and hands the map to the template under the renderer's variable
+    names, so `cover-page: true` in the body would print a cover the front
+    matter suppressed, and `brand-accent` would recolor the body. The
+    premium filter clears those names from the parsed metadata before it
+    decides the legacy cover. Every render here runs through
+    :func:`renderknecht.renderers.weasyprint.render_markdown_weasyprint`;
+    one case runs through the raw pandoc path as well, to show the filter
+    guards both routes on its own.
+    """
+
+    _BODY_BLOCK = "---\ncover-page: true\nbrand-accent: '#00ff00'\n---\n"
+
+    def test_body_block_cannot_print_a_suppressed_cover(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = (
+            "---\ntitle: Umgehung\ntitlepage: false\n---\n\n# Körper\n\n"
+            f"{self._BODY_BLOCK}\n\nWeiterer Text.\n"
+        )
+        pdf = _render_real(markdown)
+        pages = _page_texts(pdf)
+        assert len(pages) == 1, "the fake body cover flag must not print a cover"
+        assert "Umgehung" in pages[0]
+        # The body block must not swallow the body text either. The text
+        # extraction of the helper can clip a glyph, so the check stays on
+        # the leading word.
+        assert "Weiterer" in pages[0]
+
+    def test_body_block_cannot_set_the_body_brand_colors(self, tmp_path: Path) -> None:
+        pytest.importorskip("weasyprint")
+        _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n')
+        markdown = (
+            f"---\ntitle: Körperschutz\n---\n\n# Erster Abschnitt\n\n{self._BODY_BLOCK}\n\nWeiterer Text.\n"
+        )
+        fills = _fill_colors(_render_real(markdown))
+        assert _has_fill(fills, (0x00, 0x55, 0xFF)), "the operator accent"
+        assert not _has_fill(fills, (0x00, 0xFF, 0x00)), "the fake green never renders"
+
+    def test_body_block_cannot_override_a_decided_switch(self, tmp_path: Path) -> None:
+        """The switch itself is protected by the metadata override.
+
+        Pandoc merges body YAML into the metadata map, but the renderer's
+        `--metadata titlepage:<bool>` overrides every parsed value when an
+        explicit Boolean decided. A body `titlepage: true` therefore cannot
+        resurrect a cover that the front matter suppressed. When no Boolean
+        decided, a body Boolean counts as the document's metadata, like a
+        body `title` does.
+        """
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        fake = (
+            "---\ntitle: Vortäuschung\ntitlepage: false\n---\n\n::: title-page\n:::\n\n"
+            "---\ntitlepage: true\n---\n\n# Körper\n"
+        )
+        pages = _page_texts(_render_real(fake))
+        assert len(pages) == 1
+        assert "Vortäuschung" in pages[0]
+
+    def test_filter_guards_the_raw_pandoc_path_too(self, tmp_path: Path) -> None:
+        """The clearing happens in the filter, so it needs no preparation."""
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = (
+            "---\ntitle: Rohtable\ntitlepage: false\n---\n\n# Körper\n\n"
+            f"{self._BODY_BLOCK}\n\nWeiterer Text.\n"
+        )
+        pages = _page_texts(_render_pdf(markdown, _print_args(markdown)))
+        assert len(pages) == 1
+
+    def test_other_body_metadata_still_reaches_pandoc(self, tmp_path: Path) -> None:
+        """The clearing keeps the keys the print path does not own."""
+        pytest.importorskip("weasyprint")
+        _bundled_environment(tmp_path)
+        markdown = "---\ntitle: Vordergrund\n---\n\n---\ntitle: Aus dem Textkörper\n---\n\n# Körper\n"
+        pages = _page_texts(_render_real(markdown))
+        assert any("Aus dem Textkörper" in page for page in pages), "body YAML still merges"
+
+    def test_filter_clears_every_reserved_name(self) -> None:
+        """The Lua list mirrors the Python set exactly."""
+        from renderknecht.util.pandoc_wrapper import RESERVED_PRINT_VARIABLES
+
+        lua = (_ROOT / "src" / "renderknecht" / "resources" / "premium.lua").read_text()
+        table = lua.split("local reserved_metadata = {")[1].split("}")[0]
+        names = set(re.findall(r'"([^"]+)"', table))
+        assert names == set(RESERVED_PRINT_VARIABLES)
 
 
 # Operator branding on the web route

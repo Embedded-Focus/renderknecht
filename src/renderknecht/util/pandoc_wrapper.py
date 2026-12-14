@@ -73,6 +73,15 @@ class CoverSettings:
 #: route's allowlist excludes them already; this strip is the CLI-side
 #: guard. `has-title-page` is the retired name of the cover flag and strips
 #: with the rest.
+#:
+#: Pandoc also parses YAML blocks in the document body into the same
+#: metadata map, so the premium filter (resources/premium.lua) clears this
+#: list from the parsed metadata before it decides the legacy cover. The
+#: filter carries its own copy of the names; the branding test compares
+#: both lists. The `titlepage` switch itself is not in the list: pandoc
+#: merges command-line metadata into the same map, so a filter cannot tell
+#: the renderer's `--metadata` value from a parsed one, and the
+#: command-line value already overrides every parsed value.
 RESERVED_PRINT_VARIABLES = frozenset(
     {
         "cover-page",

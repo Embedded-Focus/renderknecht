@@ -442,6 +442,28 @@ function Pandoc(doc)
   -- quoted inside a code block never prints one. Pandoc's block parser
   -- decides what a div is, so the bracketed `::: {.title-page}` form and a
   -- longer fence such as `:::: title-page` count like the plain form.
+  --
+  -- First, drop the metadata that a YAML block in the document body could
+  -- carry. Pandoc parses body blocks into the same metadata map as the
+  -- front matter and hands the map to the template under the same names as
+  -- the renderer's variables, so a body block could otherwise fake a cover
+  -- flag or a brand color. The renderer's preparation already strips these
+  -- names from the front matter, and the web allowlist excludes them; this
+  -- pass covers the body blocks of a CLI render. The names mirror
+  -- RESERVED_PRINT_VARIABLES in util/pandoc_wrapper.py; the branding test
+  -- compares both lists. `titlepage` is not in the list: the map cannot
+  -- tell the renderer's `--metadata` value from a parsed one, and the
+  -- command-line value already overrides every parsed value, body blocks
+  -- included, so the switch survives the body bypass on its own.
+  local reserved_metadata = {
+    "cover-page", "cover-color", "cover-rule-color", "cover-text-color",
+    "cover-logo-svg", "footer-logo-svg",
+    "brand-accent", "brand-link", "brand-tint",
+    "has-title-page",
+  }
+  for _, name in ipairs(reserved_metadata) do
+    doc.meta[name] = nil
+  end
   local legacy_cover = false
   local kept = pandoc.List()
   for _, block in ipairs(blocks) do
@@ -453,10 +475,11 @@ function Pandoc(doc)
   end
   doc.blocks = kept
   -- Pandoc hands a metadata Boolean to Lua as a plain boolean; every other
-  -- value (absent key, string, number) arrives in another shape. The
-  -- renderer passes an explicit Boolean through the `titlepage` metadata,
-  -- so the check covers the document's own value and the resolved
-  -- operator value alike.
+  -- value arrives in another shape. When an explicit Boolean decided, the
+  -- renderer's `--metadata` value is the one left in the map, so the check
+  -- covers the document's switch and the operator's alike. When none
+  -- decided, a body block's own Boolean counts as the document's metadata,
+  -- like a body `title` does.
   local switch = doc.meta["titlepage"]
   if legacy_cover and type(switch) ~= "boolean" then
     doc.meta["cover-page"] = pandoc.MetaBool(true)
