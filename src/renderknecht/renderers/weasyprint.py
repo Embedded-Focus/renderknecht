@@ -96,6 +96,21 @@ SUPPORTED_PDF_VARIANTS = ("pdf/a-3b",)
 #: ``None`` (or ``--pdf-variant none`` on the CLI) for plain PDF 1.7.
 DEFAULT_PDF_VARIANT = "pdf/a-3b"
 
+#: Image rendering for the PDF/A variants. PDF/A forbids ``/Interpolate
+#: true`` on an image XObject (ISO 19005-2, 6.2.8; veraPDF rule 6.2.8-3),
+#: and WeasyPrint writes ``true`` for its default ``image-rendering:
+#: auto``. The rule rides with the print stylesheets when a variant is
+#: active, so every raster image of the document renders without
+#: interpolation, Mermaid diagrams included. A plain PDF 1.7 render keeps
+#: the default.
+PDF_A_IMAGE_CSS = (
+    "/* PDF/A: an image XObject must carry /Interpolate false"
+    " (ISO 19005, 6.2.8). WeasyPrint interpolates under its default"
+    " image-rendering: auto, so every raster switches to the"
+    " non-interpolated mode. */\n"
+    "img, object { image-rendering: crisp-edges !important; }"
+)
+
 
 class MissingBackendError(RuntimeError):
     """WeasyPrint is selected but its optional dependency is not installed."""
@@ -763,7 +778,10 @@ def render_markdown_weasyprint(
         + "\n"
         + (pandoc._RESOURCES / "syntax-light.css").read_text()
         + "\n"
-        + (pandoc._RESOURCES / "premium.css").read_text(),
+        + (pandoc._RESOURCES / "premium.css").read_text()
+        # PDF/A forbids the /Interpolate flag on image XObjects; the rule
+        # rides last so it wins over the stylesheets before it.
+        + ("\n" + PDF_A_IMAGE_CSS if pdf_variant is not None else ""),
     )
     html_document = inject_logo_data_urls(html_document, cover)
     document = weasyprint_module.HTML(

@@ -469,6 +469,37 @@ def test_weasyprint_none_variant_produces_plain_pdf() -> None:
     assert "/OutputIntents" not in text
 
 
+def test_weasyprint_pdfa_raster_images_do_not_interpolate(tmp_path: Path) -> None:
+    """PDF/A forbids /Interpolate true on image XObjects (veraPDF 6.2.8-3).
+
+    WeasyPrint writes `true` under its default `image-rendering: auto`,
+    so the variant render switches every raster to the non-interpolated
+    mode. The fixture is an ordinary PNG, the same form the Mermaid
+    diagrams of the print path arrive in.
+    """
+    pytest.importorskip("weasyprint")
+
+    (tmp_path / "raster.png").write_bytes(tiny_png())
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint("![](raster.png)\n", base_dir=tmp_path)
+    text = pdf_decompressed_text(pdf)
+    assert "/Interpolate true" not in text
+    assert "/Interpolate false" in text
+
+
+def test_weasyprint_plain_pdf_keeps_default_interpolation(tmp_path: Path) -> None:
+    """Without a variant, images keep WeasyPrint's interpolated mode."""
+    pytest.importorskip("weasyprint")
+
+    (tmp_path / "raster.png").write_bytes(tiny_png())
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint(
+        "![](raster.png)\n", base_dir=tmp_path, pdf_variant=None
+    )
+    text = pdf_decompressed_text(pdf)
+    assert "/Interpolate true" in text
+
+
 def test_weasyprint_pdf_variant_rejects_unknown_profile() -> None:
     """An unsupported variant stops with a clear message, before any render."""
     with pytest.raises(ValueError, match="Unsupported PDF variant"):
