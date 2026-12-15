@@ -7,6 +7,8 @@ date: "13.12.2026"
 lang: de
 pandoc-options: [toc, crossref]
 mermaid-brand: true
+titlepage-logo: footer-logo.svg
+footer-logo: true
 ---
 
 ::: title-page
