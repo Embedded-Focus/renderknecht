@@ -507,6 +507,24 @@ def test_weasyprint_pdf_variant_rejects_unknown_profile() -> None:
         weasyprint_backend.render_markdown_weasyprint("# One\n", pdf_variant="pdf/x-4")
 
 
+def test_weasyprint_metadata_strips_inline_markup() -> None:
+    """Formatted subject and keywords reach the PDF info as plain text.
+
+    Pandoc parses metadata values as Markdown; without the plain-text
+    filter, inline markup leaked HTML tags into the metadata tag of the
+    print template and from there into the PDF info dictionary.
+    """
+    pytest.importorskip("weasyprint")
+
+    markdown = '---\ntitle: T\nsubject: "A *test*"\nkeywords: ["k1 *k2*", "plain"]\n---\n# One\n'
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
+    text = pdf_decompressed_text(pdf)
+    assert "/Subject (A test)" in text
+    assert "/Keywords (k1 k2, plain)" in text
+    assert "<em>" not in text
+
+
 def test_normalize_date_meta_converts_dotted_dates() -> None:
     """The dotted German format normalizes to ISO; everything else passes."""
     assert normalize_date_meta("13.12.2026") == "2026-12-13"

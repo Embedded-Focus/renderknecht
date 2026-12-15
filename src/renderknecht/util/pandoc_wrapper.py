@@ -560,6 +560,12 @@ def determine_pandoc_print_arguments(
         # the filter reads.
         "--lua-filter",
         str(_RESOURCES / "premium.lua"),
+        # Plain text for the metadata fields that feed the PDF info
+        # dictionary. Pandoc parses metadata values as Markdown, so inline
+        # markup would leak HTML tags into the metadata tags of the
+        # template and from there into the PDF.
+        "--lua-filter",
+        str(_RESOURCES / "pdf-meta.lua"),
         # pygments makes pandoc mark up the code tokens with span classes;
         # the print stylesheet colors them. "idiomatic" would leave the
         # markup to a JavaScript highlighter, and the document carries no
