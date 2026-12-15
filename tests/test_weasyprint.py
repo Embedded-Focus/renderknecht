@@ -14,10 +14,11 @@ from renderknecht.renderers import pandoc
 from renderknecht.renderers import weasyprint as weasyprint_backend
 from renderknecht.renderers.html import prepare_markdown_html
 from renderknecht.util.pandoc_wrapper import (
+    PDF_CREATOR,
     determine_pandoc_html_arguments,
     determine_pandoc_print_arguments,
 )
-from tests.pdf_helpers import css_color, pdf_fill_colors, tiny_png
+from tests.pdf_helpers import css_color, pdf_decompressed_text, pdf_fill_colors, tiny_png
 
 
 @pytest.fixture()
@@ -155,6 +156,13 @@ def test_print_arguments_use_the_print_template_and_pygments_markup() -> None:
     assert "pdf-template.html" in args[template_idx + 1]
     assert "--syntax-highlighting=pygments" in args
     assert "eisvogel" not in " ".join(args)
+
+
+def test_print_arguments_carry_the_renderknecht_creator() -> None:
+    """The print template names renderknecht as the PDF creator."""
+    args = determine_pandoc_print_arguments({"pandoc-options": []})
+    assert f"pdf-creator:{PDF_CREATOR}" in args
+    assert args[args.index(f"pdf-creator:{PDF_CREATOR}") - 1] == "--variable"
 
 
 def test_print_arguments_share_dialect_citeproc_and_csl_with_html_export() -> None:
@@ -365,6 +373,38 @@ def test_render_markdown_weasyprint_renders_pdf_through_the_print_template(tmp_p
         pdf = weasyprint_backend.render_markdown_weasyprint("---\ntitle: T\n---\n# One\n")
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 1000
+
+
+def test_weasyprint_pdf_carries_document_metadata() -> None:
+    """Front-matter fields reach the PDF info dictionary like on LaTeX."""
+    pytest.importorskip("weasyprint")
+
+    markdown = (
+        "---\n"
+        'title: "Metadata Test"\n'
+        'author: ["Alice Example"]\n'
+        'subject: "A Test Subject"\n'
+        'keywords: ["alpha", "beta"]\n'
+        'date: "2025-01-15"\n'
+        "lang: de-DE\n"
+        "---\n"
+        "# Hello\n"
+    )
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
+    # WeasyPrint packs the info dictionary into a compressed object stream.
+    text = pdf_decompressed_text(pdf)
+    # WeasyPrint escapes literal parentheses in the values.
+    assert "/Title (Metadata Test)" in text
+    assert "/Author (Alice Example)" in text
+    assert "/Subject (A Test Subject)" in text
+    assert "/Keywords (alpha, beta)" in text
+    # The Creator names renderknecht; WeasyPrint keeps its own Producer.
+    assert "/Creator (renderknecht" in text
+    assert "/Producer (WeasyPrint" in text
+    # The document date becomes the creation date, from <meta name="dcterms.created">.
+    assert "/CreationDate (D:20250115)" in text
+    assert "/Lang (de-DE)" in text
 
 
 def test_render_markdown_weasyprint_reports_missing_dependency() -> None:

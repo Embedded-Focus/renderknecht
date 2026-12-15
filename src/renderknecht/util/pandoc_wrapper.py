@@ -8,6 +8,16 @@ from .yaml import YAMLMetadata
 
 _RESOURCES = importlib.resources.files("renderknecht") / "resources"
 
+#: The creator string that names renderknecht in the PDF metadata. The
+#: LaTeX path writes it into ``pdfcreator`` through hypersetup, the
+#: WeasyPrint print path passes it as the ``pdf-creator`` template variable
+#: for the ``<meta name="generator">`` tag. The hash comes from the image
+#: build; outside the container it reads ``unknown``.
+PDF_CREATOR = (
+    f"renderknecht {os.environ.get('RENDERKNECHT_GIT_HASH', 'unknown')} "
+    "(https://github.com/Embedded-Focus/renderknecht/)"
+)
+
 
 def _usable_svg(path: Path) -> bool:
     """Report whether a file is a readable SVG document.
@@ -455,6 +465,10 @@ def determine_pandoc_print_arguments(
     # text with hyphenation is the default, and only `left` opts out.
     paragraph_alignment = "left" if (metadata or {}).get("paragraph-alignment") == "left" else "justify"
     pandoc_args += ["--variable", f"paragraph-alignment:{paragraph_alignment}"]
+    # The print template puts this into <meta name="generator">, which
+    # WeasyPrint carries into the PDF info dictionary as the Creator field.
+    # This mirrors the pdfcreator override of the LaTeX path.
+    pandoc_args += ["--variable", f"pdf-creator:{PDF_CREATOR}"]
     if metadata_file is not None:
         pandoc_args += ["--metadata-file", str(metadata_file)]
     # The logos travel as short placeholder variables; the renderer swaps

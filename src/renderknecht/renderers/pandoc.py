@@ -23,7 +23,7 @@ from graphviz import Source
 from yaml import SafeLoader
 
 from ..util import yaml as util_yaml
-from ..util.pandoc_wrapper import determine_pandoc_arguments, pdf_engine
+from ..util.pandoc_wrapper import PDF_CREATOR, determine_pandoc_arguments, pdf_engine
 
 _RESOURCES = importlib.resources.files("renderknecht") / "resources"
 
@@ -105,10 +105,11 @@ def diagram_image(caption: str, target: str, attributes: str) -> str:
 
 _UPLOADS_DIR = Path("/hedgedoc/public/uploads")
 
-_CREATOR = (
-    f"renderknecht {os.environ.get('RENDERKNECHT_GIT_HASH', 'unknown')} "
-    "(https://github.com/Embedded-Focus/renderknecht/)"
-)
+#: The creator string that names renderknecht in the PDF metadata. It
+#: lives in :mod:`renderknecht.util.pandoc_wrapper` so the WeasyPrint print
+#: path carries the same identity; the LaTeX path writes it into
+#: ``pdfcreator`` through hypersetup.
+_CREATOR = PDF_CREATOR
 
 #: Load Source Code Pro as the code (monospace) font. Eisvogel only loads this
 #: package itself when no `fontfamily` is set. Our default look needs

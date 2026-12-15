@@ -2,12 +2,15 @@
 <html lang="$if(lang)$$lang$$else$en-US$endif$">
 <head>
 <meta charset="utf-8" />
-<meta name="generator" content="pandoc" />
+<meta name="generator" content="$if(pdf-creator)$$pdf-creator$$else$pandoc$endif$" />
 $for(author-meta)$
 <meta name="author" content="$author-meta$" />
 $endfor$
+$if(subject)$
+<meta name="description" content="$subject$" />
+$endif$
 $if(date-meta)$
-<meta name="dcterms.date" content="$date-meta$" />
+<meta name="dcterms.created" content="$date-meta$" />
 $endif$
 $if(keywords)$
 <meta name="keywords" content="$for(keywords)$$keywords$$sep$, $endfor$" />

@@ -29,6 +29,26 @@ def tiny_png(color: tuple[int, int, int] = (57, 92, 107)) -> bytes:
     )
 
 
+def pdf_decompressed_text(pdf: bytes) -> str:
+    """Return the document bytes and every decompressed stream as text.
+
+    WeasyPrint packs the info dictionary into a compressed object stream,
+    so a raw byte scan misses the `/Title` and `/Author` entries. This
+    helper joins the raw bytes with every successfully decompressed
+    stream, so a test can assert on the metadata entries directly.
+
+    :param pdf: The PDF file content.
+    :returns: The raw bytes plus each decompressed stream, latin-1 decoded.
+    """
+    chunks = [pdf]
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL):
+        try:
+            chunks.append(zlib.decompress(match.group(1)))
+        except zlib.error:
+            continue
+    return "\n".join(chunk.decode("latin1") for chunk in chunks)
+
+
 def pdf_fill_colors(pdf: bytes) -> set[bytes]:
     """Return the RGB fill colors that the PDF uses to draw text.
 
