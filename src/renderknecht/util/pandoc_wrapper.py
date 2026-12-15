@@ -1,5 +1,7 @@
+import datetime
 import importlib.resources
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree
@@ -17,6 +19,38 @@ PDF_CREATOR = (
     f"renderknecht {os.environ.get('RENDERKNECHT_GIT_HASH', 'unknown')} "
     "(https://github.com/Embedded-Focus/renderknecht/)"
 )
+
+
+#: A dotted date, the German convention: day, month, four-digit year.
+_DOTTED_DATE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
+
+
+def normalize_date_meta(value: object) -> str | None:
+    """Return the ISO 8601 form of a dotted date, or None.
+
+    Pandoc derives `date-meta` (the field the print template writes into
+    the PDF creation date) only from the date formats it recognizes, and
+    the dotted format of the examples is not among them. The print
+    argument builder passes this function's result as `date-meta`
+    metadata, which wins over pandoc's own derivation, while the `date`
+    field itself stays intact for the displayed date.
+
+    :param value: The raw `date` metadata value.
+    :returns: The date as `YYYY-MM-DD` when the value is a string in
+        dotted `D.M.YYYY` form (the German convention) and a valid
+        calendar date, else None. An ISO date needs no normalization and
+        returns None, so pandoc keeps deriving the field itself.
+    """
+    if not isinstance(value, str):
+        return None
+    match = _DOTTED_DATE.match(value.strip())
+    if match is None:
+        return None
+    day, month, year = (int(part) for part in match.groups())
+    try:
+        return datetime.date(year, month, day).isoformat()
+    except ValueError:
+        return None
 
 
 def _usable_svg(path: Path) -> bool:
@@ -465,6 +499,14 @@ def determine_pandoc_print_arguments(
     # text with hyphenation is the default, and only `left` opts out.
     paragraph_alignment = "left" if (metadata or {}).get("paragraph-alignment") == "left" else "justify"
     pandoc_args += ["--variable", f"paragraph-alignment:{paragraph_alignment}"]
+    # Pandoc derives date-meta only from the date formats it recognizes,
+    # and the dotted format of the examples is not among them, so the PDF
+    # carried no creation date for such documents. The normalized value
+    # rides as command-line metadata, which wins over the parsed metadata;
+    # the displayed date stays the document's own.
+    date_meta = normalize_date_meta((metadata or {}).get("date"))
+    if date_meta is not None:
+        pandoc_args += ["--metadata", f"date-meta:{date_meta}"]
     # The print template puts this into <meta name="generator">, which
     # WeasyPrint carries into the PDF info dictionary as the Creator field.
     # This mirrors the pdfcreator override of the LaTeX path.

@@ -17,6 +17,7 @@ from renderknecht.util.pandoc_wrapper import (
     PDF_CREATOR,
     determine_pandoc_html_arguments,
     determine_pandoc_print_arguments,
+    normalize_date_meta,
 )
 from tests.pdf_helpers import css_color, pdf_decompressed_text, pdf_fill_colors, tiny_png
 
@@ -504,6 +505,54 @@ def test_weasyprint_pdf_variant_rejects_unknown_profile() -> None:
     """An unsupported variant stops with a clear message, before any render."""
     with pytest.raises(ValueError, match="Unsupported PDF variant"):
         weasyprint_backend.render_markdown_weasyprint("# One\n", pdf_variant="pdf/x-4")
+
+
+def test_normalize_date_meta_converts_dotted_dates() -> None:
+    """The dotted German format normalizes to ISO; everything else passes."""
+    assert normalize_date_meta("13.12.2026") == "2026-12-13"
+    assert normalize_date_meta("3.1.2026") == "2026-01-03"
+    # A impossible calendar date stays unparsed, like before the helper.
+    assert normalize_date_meta("31.02.2026") is None
+    # ISO dates and other formats need no override; pandoc derives the
+    # field itself for the formats it knows.
+    assert normalize_date_meta("2026-12-13") is None
+    assert normalize_date_meta("December 13, 2026") is None
+    assert normalize_date_meta(42) is None
+    assert normalize_date_meta(None) is None
+
+
+def test_print_arguments_normalize_dotted_dates() -> None:
+    """The builder overrides date-meta only for the dotted format."""
+    args = determine_pandoc_print_arguments({"date": "13.12.2026"})
+    meta_idx = args.index("date-meta:2026-12-13")
+    assert args[meta_idx - 1] == "--metadata"
+    # An ISO date needs no override; pandoc derives the field itself.
+    args = determine_pandoc_print_arguments({"date": "2026-12-13"})
+    assert not any(arg.startswith("date-meta:") for arg in args)
+
+
+def test_weasyprint_dotted_date_yields_the_creation_date() -> None:
+    """A dotted date reaches the PDF creation date, display unchanged."""
+    pytest.importorskip("weasyprint")
+
+    markdown = '---\ntitle: T\ndate: "13.12.2026"\n---\n# One\n'
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
+    text = pdf_decompressed_text(pdf)
+    assert "/CreationDate (D:20261213)" in text
+
+
+def test_pandoc_keeps_the_displayed_dotted_date() -> None:
+    """The date-meta override leaves the document's own date alone."""
+    markdown = '---\ntitle: T\ndate: "13.12.2026"\n---\n# One\n'
+    args = determine_pandoc_print_arguments({"date": "13.12.2026"})
+    process = subprocess.run(  # noqa: S603
+        args, input=markdown.encode(), capture_output=True
+    )
+    assert process.returncode == 0, process.stderr.decode()
+    html = process.stdout.decode()
+    assert '<p class="date">13.12.2026</p>' in html
+    assert '<meta name="dcterms.created" content="2026-12-13" />' in html
 
 
 def test_weasyprint_pdf_variant_produces_pdfa_3b() -> None:
