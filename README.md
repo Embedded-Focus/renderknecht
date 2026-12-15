@@ -139,11 +139,15 @@ sections. It also offers a dedicated title page: set `titlepage: true` in
 the front matter to print the front-matter title, subtitle, authors,
 and date on a cover page of its own, without a footer. The [premium
 component example](examples/premium-components.md) shows every component
-with original content:
+with original content. The example names its own cover logo, and a
+relative logo path resolves against the working directory of the render,
+so the documented render runs from `examples/`:
 
 ```sh
+cd examples
 renderknecht-wrapper --pdf-backend weasyprint \
-    < examples/premium-components.md > premium-components.pdf
+    < premium-components.md > premium-components.pdf
+cd ..
 ```
 
 A document from the premium reference tool needs a small syntax

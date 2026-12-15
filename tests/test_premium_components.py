@@ -17,7 +17,8 @@ from typing import Any
 import pytest
 
 from renderknecht.renderers import weasyprint as weasyprint_backend
-from renderknecht.util.pandoc_wrapper import determine_pandoc_print_arguments
+from renderknecht.renderers.html import prepare_markdown_html
+from renderknecht.util.pandoc_wrapper import determine_pandoc_print_arguments, resolve_print_logos
 
 #: Repository root, for paths into the resources and the examples.
 _ROOT = Path(__file__).resolve().parent.parent
@@ -384,6 +385,27 @@ def test_render_markdown_weasyprint_renders_premium_components(tmp_path: Path) -
     os.environ["PREAMBLE_YAML"] = "/dev/null"
     pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
     assert pdf.startswith(b"%PDF")
+
+
+def test_premium_example_resolves_both_logos() -> None:
+    """The documented render of the premium example carries both logos.
+
+    The README runs the command from `examples/`, because a relative
+    `titlepage-logo` resolves against the working directory of the
+    render. The example's front matter must therefore resolve its logo
+    from that directory, and the resolved artwork must serve both slots:
+    the cover and the running footer (`footer-logo: true`).
+    """
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown = (_ROOT / "examples" / "premium-components.md").read_text()
+    examples_dir = _ROOT / "examples"
+    document_front = weasyprint_backend.document_front_matter(markdown)
+    assert document_front.get("footer-logo") is True
+    _, metadata = prepare_markdown_html(markdown)
+    cover = weasyprint_backend.resolve_cover_settings(metadata, document_front, base_dir=examples_dir)
+    footer_logo, cover_logo = resolve_print_logos(cover)
+    assert cover_logo is not None, "the cover logo must resolve from examples/"
+    assert footer_logo is not None, "footer-logo: true must reuse the cover artwork"
 
 
 def test_print_stylesheet_bounds_every_image_to_the_type_area() -> None:
