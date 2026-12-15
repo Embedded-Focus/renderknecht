@@ -14,6 +14,12 @@ from .pdf_backend import (
 from .renderers import html, pandoc
 from .renderers import weasyprint as weasyprint_backend
 
+#: Sentinel for an unset `--pdf-variant` flag. A real default on the parser
+#: would make the "only applies to" checks fire on renders that never passed
+#: the flag; the sentinel lets the checks see the difference and the code
+#: below fills in :data:`weasyprint_backend.DEFAULT_PDF_VARIANT`.
+_UNSET_PDF_VARIANT = object()
+
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
@@ -33,6 +39,14 @@ def main() -> None:
         "PDF output only.",
     )
     parser.add_argument(
+        "--pdf-variant",
+        choices=(*weasyprint_backend.SUPPORTED_PDF_VARIANTS, "none"),
+        default=_UNSET_PDF_VARIANT,
+        help="PDF archiving profile for the WeasyPrint backend "
+        f"(default: {weasyprint_backend.DEFAULT_PDF_VARIANT}); 'none' produces "
+        "plain PDF 1.7. PDF output only.",
+    )
+    parser.add_argument(
         "markdown",
         nargs="?",
         type=str,
@@ -42,6 +56,8 @@ def main() -> None:
 
     if args.format == "html" and args.pdf_backend is not None:
         parser.error("--pdf-backend only applies to PDF output; drop it for the HTML export")
+    if args.format == "html" and args.pdf_variant is not _UNSET_PDF_VARIANT:
+        parser.error("--pdf-variant only applies to PDF output; drop it for the HTML export")
 
     markdown_content = args.markdown if args.markdown else sys.stdin.read()
 
@@ -50,8 +66,15 @@ def main() -> None:
             result = html.render_markdown_html(markdown_content)
         else:
             backend = resolve_pdf_backend(args.pdf_backend)
+            if backend == "latex" and args.pdf_variant is not _UNSET_PDF_VARIANT:
+                parser.error("--pdf-variant only applies to the WeasyPrint backend")
             if backend == "weasyprint":
-                result = weasyprint_backend.render_markdown_weasyprint(markdown_content)
+                if args.pdf_variant is _UNSET_PDF_VARIANT:
+                    args.pdf_variant = weasyprint_backend.DEFAULT_PDF_VARIANT
+                pdf_variant = None if args.pdf_variant == "none" else args.pdf_variant
+                result = weasyprint_backend.render_markdown_weasyprint(
+                    markdown_content, pdf_variant=pdf_variant
+                )
             else:
                 require_latex_tools()
                 result = pandoc.render_markdown(markdown_content, [])

@@ -104,7 +104,8 @@ advanced math.
 WeasyPrint is the default PDF backend. pandoc writes HTML, and WeasyPrint prints
 it on A4 pages with a dedicated print stylesheet. A PDF from this backend
 has a title block, page numbers, a table of contents with page references,
-PDF bookmarks, links, citations, figures, tables, and code. Mermaid
+PDF bookmarks, links, citations, figures, tables, and code, and states its
+PDF/A-3b conformance. Mermaid
 diagrams render as PNG at print resolution, because WeasyPrint's SVG
 renderer drops the labels that Mermaid writes. GraphViz and PlantUML
 diagrams keep their SVG.
@@ -159,6 +160,16 @@ PDF_BACKEND=weasyprint renderknecht-wrapper < input.md > output.pdf
 The flag wins over the environment variable. The default backend is WeasyPrint.
 `--pdf-backend` only applies to PDF output; a render rejects it together
 with `--format html`.
+
+The WeasyPrint backend writes PDF/A-3b, an archiving variant that carries an
+sRGB output intent and XMP metadata next to the usual PDF info fields, so
+the file states its own conformance. Plain PDF 1.7 stays available:
+
+```sh
+renderknecht-wrapper --pdf-variant none < input.md > output.pdf
+```
+
+`--pdf-variant` only applies to the WeasyPrint backend and to PDF output.
 
 ### Installing the WeasyPrint backend
 

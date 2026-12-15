@@ -83,6 +83,19 @@ WEB_POLICY_ENV = "RENDERKNECHT_WEB_POLICY"
 #: behind a string annotation and the lazy import.
 UrlFetcher = Callable[..., object]
 
+#: The PDF variants (archiving profiles) that this backend supports. The
+#: renderer validates the `pdf_variant` argument against this tuple, so an
+#: unknown profile stops with a clear message instead of WeasyPrint's
+#: cryptic KeyError. PDF/A-3b embeds an sRGB output intent and XMP
+#: metadata and keeps embedded files legal, which the print path may use
+#: later for document attachments.
+SUPPORTED_PDF_VARIANTS = ("pdf/a-3b",)
+
+#: The variant that renders produce without an explicit choice: PDF/A-3b,
+#: the archiving profile that names its own conformance in the file. Pass
+#: ``None`` (or ``--pdf-variant none`` on the CLI) for plain PDF 1.7.
+DEFAULT_PDF_VARIANT = "pdf/a-3b"
+
 
 class MissingBackendError(RuntimeError):
     """WeasyPrint is selected but its optional dependency is not installed."""
@@ -588,6 +601,7 @@ def render_markdown_weasyprint(
     allowed_tools: frozenset[str] | None = None,
     upload_root: Path | None = None,
     metadata_dir: Path | None = None,
+    pdf_variant: str | None = DEFAULT_PDF_VARIANT,
 ) -> bytes:
     """Render a Markdown document to a PDF with the WeasyPrint backend.
 
@@ -641,9 +655,18 @@ def render_markdown_weasyprint(
         per-job directory of the web route, which the Flask parent deletes
         even after it killed a timed-out worker; the worker cannot run its
         own cleanup under SIGKILL.
+    :param pdf_variant: PDF archiving profile to produce, or None for
+        plain PDF 1.7. The default is :data:`DEFAULT_PDF_VARIANT`
+        (PDF/A-3b); the CLI passes the ``--pdf-variant`` flag, whose
+        ``none`` choice maps to None. A variant embeds an sRGB output
+        intent and XMP metadata alongside the info dictionary of the
+        previous section.
     :returns: The PDF as bytes.
     :raises MissingBackendError: if the optional WeasyPrint dependency is
         not installed.
+    :raises ValueError: if the URL fetcher rejects an asset, or if
+        `pdf_variant` names a profile outside
+        :data:`SUPPORTED_PDF_VARIANTS`.
     :raises subprocess.CalledProcessError: if pandoc or a diagram command
         fails.
     :raises ValueError: if the URL fetcher rejects an asset.
@@ -651,6 +674,11 @@ def render_markdown_weasyprint(
     weasyprint_module = _load_weasyprint()
     if base_dir is None:
         base_dir = base_url()
+    if pdf_variant is not None and pdf_variant not in SUPPORTED_PDF_VARIANTS:
+        raise ValueError(
+            f"Unsupported PDF variant {pdf_variant!r}. "
+            f"Supported variants: {', '.join(SUPPORTED_PDF_VARIANTS)}."
+        )
 
     if upload_root is not None:
         markdown = embed_upload_images(markdown, upload_root)
@@ -743,4 +771,4 @@ def render_markdown_weasyprint(
         base_url=str(base_dir),
         url_fetcher=make_url_fetcher(allowed_roots),
     )
-    return document.write_pdf()
+    return document.write_pdf(pdf_variant=pdf_variant)

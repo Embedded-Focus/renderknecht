@@ -11,6 +11,7 @@ import pytest
 
 from renderknecht.cli import main as cli_main
 from renderknecht.renderers import html, pandoc
+from renderknecht.renderers.weasyprint import DEFAULT_PDF_VARIANT
 from renderknecht.util import pandoc_wrapper
 
 
@@ -884,7 +885,7 @@ def test_cli_default_renders_pdf(
     ) as render_pdf:
         cli_main()
 
-    render_pdf.assert_called_once_with("# Hello\n")
+    render_pdf.assert_called_once_with("# Hello\n", pdf_variant=DEFAULT_PDF_VARIANT)
     assert capsysbinary.readouterr().out == b"%PDF-1.7"
 
 

@@ -80,7 +80,46 @@ def test_cli_weasyprint_flag_dispatches_to_weasyprint_renderer(monkeypatch: pyte
         "renderknecht.cli.weasyprint_backend.render_markdown_weasyprint", return_value=b"%PDF-1.7"
     ) as render_pdf:
         cli_main()
-    render_pdf.assert_called_once_with("# Hello\n")
+    render_pdf.assert_called_once_with("# Hello\n", pdf_variant=weasyprint_backend.DEFAULT_PDF_VARIANT)
+
+
+def test_cli_pdf_variant_reaches_the_renderer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The --pdf-variant flag rides into the WeasyPrint render call."""
+    monkeypatch.setattr("sys.argv", ["renderknecht", "--pdf-variant", "pdf/a-3b", "# Hello\n"])
+    with patch(
+        "renderknecht.cli.weasyprint_backend.render_markdown_weasyprint", return_value=b"%PDF-1.7"
+    ) as render_pdf:
+        cli_main()
+    render_pdf.assert_called_once_with("# Hello\n", pdf_variant="pdf/a-3b")
+
+
+def test_cli_pdf_variant_none_opts_out_of_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """'--pdf-variant none' maps to None, the plain-PDF-1.7 choice."""
+    monkeypatch.setattr("sys.argv", ["renderknecht", "--pdf-variant", "none", "# Hello\n"])
+    with patch(
+        "renderknecht.cli.weasyprint_backend.render_markdown_weasyprint", return_value=b"%PDF-1.7"
+    ) as render_pdf:
+        cli_main()
+    render_pdf.assert_called_once_with("# Hello\n", pdf_variant=None)
+
+
+def test_cli_pdf_variant_rejects_html_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "sys.argv", ["renderknecht", "--format", "html", "--pdf-variant", "pdf/a-3b", "# Hello\n"]
+    )
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 2
+
+
+def test_cli_pdf_variant_rejects_the_latex_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "sys.argv",
+        ["renderknecht", "--pdf-backend", "latex", "--pdf-variant", "pdf/a-3b", "# Hello\n"],
+    )
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 2
 
 
 def test_cli_environment_selects_weasyprint(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -90,7 +129,7 @@ def test_cli_environment_selects_weasyprint(monkeypatch: pytest.MonkeyPatch) -> 
         "renderknecht.cli.weasyprint_backend.render_markdown_weasyprint", return_value=b"%PDF-1.7"
     ) as render_pdf:
         cli_main()
-    render_pdf.assert_called_once_with("# Hello\n")
+    render_pdf.assert_called_once_with("# Hello\n", pdf_variant=weasyprint_backend.DEFAULT_PDF_VARIANT)
 
 
 def test_cli_pdf_backend_flag_rejects_html_output(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -405,6 +444,55 @@ def test_weasyprint_pdf_carries_document_metadata() -> None:
     # The document date becomes the creation date, from <meta name="dcterms.created">.
     assert "/CreationDate (D:20250115)" in text
     assert "/Lang (de-DE)" in text
+
+
+def test_weasyprint_default_variant_is_pdfa_3b() -> None:
+    """Renders without an explicit choice carry the PDF/A-3b marks."""
+    pytest.importorskip("weasyprint")
+
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint("# One\n")
+    text = pdf_decompressed_text(pdf)
+    assert 'pdfaid:part="3"' in text
+    assert 'pdfaid:conformance="B"' in text
+    assert "/OutputIntents" in text
+
+
+def test_weasyprint_none_variant_produces_plain_pdf() -> None:
+    """pdf_variant=None opts out of the archiving profile."""
+    pytest.importorskip("weasyprint")
+
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint("# One\n", pdf_variant=None)
+    text = pdf_decompressed_text(pdf)
+    assert "pdfaid" not in text
+    assert "/OutputIntents" not in text
+
+
+def test_weasyprint_pdf_variant_rejects_unknown_profile() -> None:
+    """An unsupported variant stops with a clear message, before any render."""
+    with pytest.raises(ValueError, match="Unsupported PDF variant"):
+        weasyprint_backend.render_markdown_weasyprint("# One\n", pdf_variant="pdf/x-4")
+
+
+def test_weasyprint_pdf_variant_produces_pdfa_3b() -> None:
+    """The pdf/a-3b variant adds the archiving marks to the render."""
+    pytest.importorskip("weasyprint")
+
+    markdown = '---\ntitle: Metadata Test\nauthor: ["Alice Example"]\n---\n# Hello\n'
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown, pdf_variant="pdf/a-3b")
+    text = pdf_decompressed_text(pdf)
+    # The XMP packet names the conformance level.
+    assert 'pdfaid:part="3"' in text
+    assert 'pdfaid:conformance="B"' in text
+    # PDF/A needs an output intent (WeasyPrint embeds sRGB) and the
+    # GTS_PDFA1 identification in the catalog.
+    assert "/OutputIntents" in text
+    assert "GTS_PDFA1" in text
+    # The document metadata from the previous section survives the variant.
+    assert "/Title (Metadata Test)" in text
+    assert "/Author (Alice Example)" in text
 
 
 def test_render_markdown_weasyprint_reports_missing_dependency() -> None:

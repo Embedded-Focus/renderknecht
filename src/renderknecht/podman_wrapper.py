@@ -5,6 +5,7 @@ from pathlib import Path
 
 _HELP = """\
 Usage: renderknecht-wrapper [--format {pdf,html}] [--pdf-backend {latex,weasyprint}]
+                            [--pdf-variant {pdf/a-3b,none}]
                             < input.md > output
 
 Render a Markdown document inside the renderknecht container image.
@@ -20,6 +21,7 @@ For LaTeX, run `make build-latex`, then select its image and backend:
 All options after the image name pass through to the renderer, e.g.:
 
   renderknecht-wrapper --format html < report.md > report.html
+  renderknecht-wrapper --pdf-variant none < report.md > report-plain.pdf
 
 The current working directory is always mounted read-only into the container,
 so relative image references in the Markdown (e.g. ![](image.png)) resolve
