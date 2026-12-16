@@ -80,6 +80,9 @@ MERMAID_PRINT_SCALE = 2
 MERMAID_PRINT_SVG_CONFIG: dict = {
     "htmlLabels": False,
     "fontFamily": pandoc.MERMAID_HTML_FONT_FAMILY,
+    # Mermaid draws flowchart edges behind a translucent label background.
+    # An opaque background hides the edge while keeping the theme's color.
+    "themeCSS": ".edgeLabel rect.background { opacity: 1; }",
     "themeVariables": {"fontFamily": pandoc.MERMAID_HTML_FONT_FAMILY},
 }
 
