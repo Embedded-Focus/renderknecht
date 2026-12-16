@@ -380,18 +380,32 @@ RUN printf -- '---\ntitle: Smoke\n---\n\n# One\n\nUnicode: e⁻, H₂O, Über, �
 
 # One Mermaid-only render at build time, so the only text in the PDF can
 # come from the diagram. The checks prove the vector SVG path: the labels
-# are drawn as text and extractable through the ToUnicode CMaps, and no
-# raster image object appears (the PNG fallback did not kick in).
+# come out of a PDF text extraction in their drawn order, and no raster
+# image object appears (the PNG fallback did not kick in).
 RUN printf '```mermaid\nflowchart LR\n  A[VECTORSMOKE] --> B[CHECKPOINT]\n```\n' \
         > /tmp/mermaid-smoke.md \
     && cd /tmp \
     && renderknecht < /tmp/mermaid-smoke.md > /tmp/mermaid-smoke.pdf \
     && python3 /tmp/pdf_checks.py check-vector-text /tmp/mermaid-smoke.pdf \
-    && python3 /tmp/pdf_checks.py check-diagram-text /tmp/mermaid-smoke.pdf VECTORSMOKE \
-    && python3 /tmp/pdf_checks.py check-diagram-text /tmp/mermaid-smoke.pdf CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf VECTORSMOKE \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-smoke.pdf EKOMSROTCEV \
     && python3 /tmp/pdf_checks.py check-no-image /tmp/mermaid-smoke.pdf \
     && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/mermaid-smoke.pdf \
     && rm -f /tmp/mermaid-smoke.md /tmp/mermaid-smoke.pdf
+
+# The negative control renders the reversed labels. The extractor must
+# return the reversed strings and must not return the expected labels:
+# this is the case a character-set comparison cannot tell apart.
+RUN printf '```mermaid\nflowchart LR\n  A[EKOMSROTCEV] --> B[TNIOPKCEHC]\n```\n' \
+        > /tmp/mermaid-reversed.md \
+    && cd /tmp \
+    && renderknecht < /tmp/mermaid-reversed.md > /tmp/mermaid-reversed.pdf \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf EKOMSROTCEV \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf TNIOPKCEHC \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf VECTORSMOKE \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf CHECKPOINT \
+    && rm -f /tmp/mermaid-reversed.md /tmp/mermaid-reversed.pdf
 
 # One Mermaid render whose document directive turns the HTML labels on,
 # which WeasyPrint cannot draw. The renderer must fall back to the
@@ -610,19 +624,33 @@ RUN printf '# WeasyPrint smoke\n\nUnicode: H₂O.\n' \
 
 # One Mermaid-only render at build time, so the only text in the PDF can
 # come from the diagram. The checks prove the vector SVG path: the labels
-# are drawn as text and extractable through the ToUnicode CMaps, and no
-# raster image object appears (the PNG fallback did not kick in).
+# come out of a PDF text extraction in their drawn order, and no raster
+# image object appears (the PNG fallback did not kick in).
 COPY docker/pdf_checks.py /tmp/pdf_checks.py
 RUN printf '```mermaid\nflowchart LR\n  A[VECTORSMOKE] --> B[CHECKPOINT]\n```\n' \
         > /tmp/mermaid-smoke.md \
     && cd /tmp \
     && renderknecht < /tmp/mermaid-smoke.md > /tmp/mermaid-smoke.pdf \
     && python3 /tmp/pdf_checks.py check-vector-text /tmp/mermaid-smoke.pdf \
-    && python3 /tmp/pdf_checks.py check-diagram-text /tmp/mermaid-smoke.pdf VECTORSMOKE \
-    && python3 /tmp/pdf_checks.py check-diagram-text /tmp/mermaid-smoke.pdf CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf VECTORSMOKE \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-smoke.pdf EKOMSROTCEV \
     && python3 /tmp/pdf_checks.py check-no-image /tmp/mermaid-smoke.pdf \
     && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/mermaid-smoke.pdf \
     && rm -f /tmp/mermaid-smoke.md /tmp/mermaid-smoke.pdf
+
+# The negative control renders the reversed labels. The extractor must
+# return the reversed strings and must not return the expected labels:
+# this is the case a character-set comparison cannot tell apart.
+RUN printf '```mermaid\nflowchart LR\n  A[EKOMSROTCEV] --> B[TNIOPKCEHC]\n```\n' \
+        > /tmp/mermaid-reversed.md \
+    && cd /tmp \
+    && renderknecht < /tmp/mermaid-reversed.md > /tmp/mermaid-reversed.pdf \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf EKOMSROTCEV \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf TNIOPKCEHC \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf VECTORSMOKE \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf CHECKPOINT \
+    && rm -f /tmp/mermaid-reversed.md /tmp/mermaid-reversed.pdf
 
 # One Mermaid render whose document directive turns the HTML labels on,
 # which WeasyPrint cannot draw. The renderer must fall back to the

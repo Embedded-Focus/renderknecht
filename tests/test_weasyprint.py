@@ -1133,34 +1133,116 @@ def _load_pdf_checks() -> ModuleType:
     return module
 
 
-def _fake_pdf_with_cmap(mapping: dict[str, str]) -> bytes:
-    """Build a minimal PDF whose ToUnicode CMap maps the given codes.
+def _fake_pdf(
+    cmap_entries: dict[str, str],
+    content: str,
+    *,
+    form_content: str | None = None,
+) -> bytes:
+    """Build a minimal PDF with one font, one page, and one form XObject.
 
-    :param mapping: Source hex code to destination hex string.
+    The PDF mirrors the forms WeasyPrint writes: a Type0 font with a
+    two-byte codespace and a bfchar CMap, a page whose resources name the
+    font, and an optional form XObject that the page draws with `Do`.
+
+    :param cmap_entries: Glyph code (hex) to Unicode string (hex, UTF-16BE).
+    :param content: The page content stream source.
+    :param form_content: The form XObject's content stream source, or None
+        to leave the form out.
     :returns: PDF bytes that the smoke checks can parse.
     """
-    entries = "\n".join(f"<{src}> <{dst}>" for src, dst in mapping.items())
-    cmap = f"begincmap\n{len(mapping)} beginbfchar\n{entries}\nendbfchar\nendcmap"
-    body = f"stream\n{cmap}\nendstream".encode()
-    return b"%PDF-1.7\n" + body
+    entries = "\n".join(f"<{src}> <{dst}>" for src, dst in cmap_entries.items())
+    cmap = f"begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n{len(cmap_entries)} beginbfchar\n{entries}\nendbfchar\nendcmap"
+    # Object numbers: 1 font, 2 CMap, 3 form (when present), then page and
+    # content follow.
+    form_number = 3 if form_content is not None else 0
+    page_number = 4 if form_content is not None else 3
+    content_number = page_number + 1
+    parts = [
+        b"%PDF-1.7",
+        b"1 0 obj\n<< /Type /Font /ToUnicode 2 0 R >>\nendobj",
+        b"2 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj" % (len(cmap), cmap.encode()),
+    ]
+    if form_content is not None:
+        parts.append(
+            b"3 0 obj\n<< /Type /XObject /Subtype /Form /Resources"
+            b" << /Font << /F1 1 0 R >> >> /Length %d >>\nstream\n%s\nendstream\nendobj"
+            % (len(form_content), form_content.encode())
+        )
+        drawn = b" /F2 Do"
+    else:
+        drawn = b""
+    xobject_section = b"/XObject << /F2 %d 0 R >> " % form_number if form_content is not None else b""
+    parts.append(
+        b"%d 0 obj\n<< /Type /Page /Resources << /Font << /F1 1 0 R >> %s>>"
+        b" /Contents %d 0 R >>\nendobj" % (page_number, xobject_section, content_number)
+    )
+    full_content = content.encode() + drawn
+    parts.append(
+        b"%d 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj"
+        % (content_number, len(full_content), full_content)
+    )
+    return b"\n".join(parts) + b"\n"
 
 
-def test_to_unicode_characters_reads_bfchar_entries() -> None:
-    """The check collects the decoded destinations of every bfchar entry."""
+def test_extract_text_reads_labels_in_drawn_order() -> None:
+    """The extractor returns the shown text, in the shown order."""
     checks = _load_pdf_checks()
-    pdf = _fake_pdf_with_cmap({"0039": "0056", "0028": "00450053"})
-    assert checks.to_unicode_characters(pdf) == {"V", "E", "S"}
+    pdf = _fake_pdf(
+        {"0039": "0056", "0028": "0045", "0026": "0043"},
+        "BT /F1 12 Tf [<0039><0028>] TJ <0026> Tj ET\n",
+    )
+    assert checks.extract_text(pdf) == "VEC"
 
 
-def test_to_unicode_characters_tolerates_malformed_entries() -> None:
-    """A broken destination string cannot fail the check."""
+def test_extract_text_follows_form_xobjects() -> None:
+    """Text inside a form XObject comes out where the page draws it."""
     checks = _load_pdf_checks()
-    pdf = _fake_pdf_with_cmap({"0039": "0056", "0028": "zznothex"})
-    assert checks.to_unicode_characters(pdf) == {"V"}
+    pdf = _fake_pdf(
+        {"0039": "0056"},
+        "BT /F1 12 Tf <0039> Tj ET ",
+        form_content="BT /F1 12 Tf <0039> Tj ET\n",
+    )
+    assert checks.extract_text(pdf) == "VV"
 
 
-def test_to_unicode_characters_ignores_non_cmap_streams() -> None:
-    """Content streams without a CMap contribute no characters."""
+def test_extract_text_tracks_the_active_font() -> None:
+    """Two fonts may map one code differently; the extractor keeps them apart.
+
+    The page names a second font of its own in its resources, so the two
+    glyph codes decode through two CMaps.
+    """
     checks = _load_pdf_checks()
-    pdf = b"%PDF-1.7\nstream\nBT /F1 12 Tf (V) Tj ET\nendstream\n"
-    assert checks.to_unicode_characters(pdf) == set()
+    cmap = (
+        "begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n"
+        "1 beginbfchar\n<0039> <0056>\nendbfchar\nendcmap"
+    )
+    # A second font whose code 0x39 maps to Z instead of V.
+    cmap_z = (
+        "begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n"
+        "1 beginbfchar\n<0039> <005a>\nendbfchar\nendcmap"
+    )
+    content = b"BT /F1 12 Tf <0039> Tj /F2 12 Tf <0039> Tj ET"
+    pdf = b"\n".join(
+        [
+            b"%PDF-1.7",
+            b"1 0 obj\n<< /Type /Font /ToUnicode 2 0 R >>\nendobj",
+            b"2 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj" % (len(cmap), cmap.encode()),
+            b"3 0 obj\n<< /Type /Font /ToUnicode 4 0 R >>\nendobj",
+            b"4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj" % (len(cmap_z), cmap_z.encode()),
+            b"5 0 obj\n<< /Type /Page /Resources << /Font << /F1 1 0 R /F2 3 0 R >> >>"
+            b" /Contents 6 0 R >>\nendobj",
+            b"6 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj" % (len(content), content),
+        ]
+    )
+    assert checks.extract_text(pdf) == "VZ"
+
+
+def test_extract_text_tolerates_malformed_cmap_entries() -> None:
+    """A broken CMap destination contributes nothing and keeps the order."""
+    checks = _load_pdf_checks()
+    pdf = _fake_pdf(
+        {"0039": "0056", "0028": "zznothex"},
+        "BT /F1 12 Tf [<0028><0039>] TJ ET\n",
+    )
+    assert checks.extract_text(pdf) == "V"
