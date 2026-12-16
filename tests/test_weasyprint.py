@@ -1080,6 +1080,7 @@ def test_real_mmdc_flowchart_prints_as_vector(tmp_path: Path) -> None:
     assert "/Interpolate" not in text
     # The labels are drawn as text, next to the shapes.
     assert _bt_text_blocks(pdf) > 0
+    assert b"0.94902 0.94902 0.94902 rg" in pdf_fill_colors(pdf)
     # PDF/A-3b stays intact.
     assert 'pdfaid:part="3"' in text
 

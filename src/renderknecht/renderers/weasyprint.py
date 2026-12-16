@@ -271,6 +271,12 @@ def render_mermaid_print(markup: str, *, brand: bool = False) -> str:
     config = MERMAID_PRINT_BRAND_SVG_CONFIG if brand else MERMAID_PRINT_SVG_CONFIG
     svg = pandoc._run_mmdc(markup, ".svg", config).decode("utf-8")
     if not svg_needs_png_fallback(svg):
+        # Lighten the stock gray after Mermaid resolves the theme, so dark
+        # and custom label backgrounds retain their contrast.
+        svg = svg.replace(
+            ".edgeLabel rect{opacity:0.5;background-color:hsl(-120, 0%, 80%);fill:hsl(-120, 0%, 80%);}",
+            ".edgeLabel rect{opacity:0.5;background-color:#f2f2f2;fill:#f2f2f2;}",
+        )
         return _data_url("image/svg+xml", svg.encode())
     logging.info("The Mermaid diagram carries HTML labels; falling back to the print-resolution PNG")
     return _data_url("image/png", render_mermaid_png(markup, brand=brand))
