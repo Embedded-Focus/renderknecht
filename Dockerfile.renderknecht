@@ -231,8 +231,10 @@ RUN wget -q -O /tmp/eisvogel.tar.gz \
     && tar xzf /tmp/eisvogel.tar.gz --strip-components=1 -C ${TEMPLATES_DIR} Eisvogel-${EISVOGEL_VERSION}/eisvogel.latex \
     && rm /tmp/eisvogel.tar.gz
 
-# The opt-in LaTeX image supports both PDF backends.
-RUN uv sync --locked --no-dev --no-cache --extra latex --extra weasyprint
+# The opt-in LaTeX image supports both PDF backends. The pdf-checks
+# extra carries pypdf for the PDF smoke checks of the runtime stage;
+# nothing else in the image uses it.
+RUN uv sync --locked --no-dev --no-cache --extra latex --extra weasyprint --extra pdf-checks
 
 # The WeasyPrint builder is the common builder with the locked optional extra
 # synced into the same venv. TeX Live, Eisvogel and the TeX-only filters stay
