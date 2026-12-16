@@ -139,11 +139,11 @@ DEFAULT_PDF_VARIANT = "pdf/a-3b"
 #: auto``. The rule rides with the print stylesheets when a variant is
 #: active, so every raster image of the document renders without
 #: interpolation, Mermaid diagrams included. A plain PDF 1.7 render keeps
-#: the default. The rule aligns the declared intent; it cannot enforce
-#: conformance, because document CSS wins the author cascade and an inline
-#: ``image-rendering: auto !important`` would override it. The
-#: enforcement is :func:`_interpolate_finisher`, which rewrites the flag
-#: after WeasyPrint wrote every image XObject.
+#: the default. The rule states the intent, it does not enforce it: it
+#: rides at author origin, so document CSS (an inline ``image-rendering:
+#: auto !important``, for example) wins the cascade over it. The
+#: enforcement is :func:`_interpolate_finisher`, which pins the flag on
+#: the object tree before the file bytes are written.
 PDF_A_IMAGE_CSS = (
     "/* PDF/A: an image XObject must carry /Interpolate false"
     " (ISO 19005, 6.2.8). WeasyPrint interpolates under its default"
@@ -158,13 +158,16 @@ PDF_A_IMAGE_CSS = (
 def _interpolate_finisher(document: object, pdf: "pydyf.PDF") -> None:
     """Force ``/Interpolate false`` on every image XObject of the PDF.
 
-    PDF/A forbids the flag (ISO 19005, 6.2.8). A stylesheet cannot
-    enforce it: the document's own CSS wins the author cascade, and an
-    inline ``image-rendering: auto !important`` re-enables the flag.
-    WeasyPrint exposes no user-origin stylesheet, so the enforcement runs
-    after serialization. The finisher sees the final object tree, so it
-    covers background images, ordinary images, soft masks, and any
-    future code path that draws a raster.
+    PDF/A forbids the flag (ISO 19005, 6.2.8). The stylesheet rule of
+    :data:`PDF_A_IMAGE_CSS` states the intent, but it rides at author
+    origin: the document's own CSS wins the cascade over it, and an
+    inline ``image-rendering: auto !important`` re-enables the flag. (A
+    user-origin stylesheet would win the cascade, but pinning the flag on
+    the object tree covers every raster WeasyPrint draws without
+    depending on cascade rules.) WeasyPrint calls the finisher with the
+    finished object tree, before it writes the file bytes, so the
+    rewrite lands in the output. It covers background images, ordinary
+    images, soft masks, and any future code path that draws a raster.
 
     :param document: The laid-out document, as WeasyPrint passes it to
         finisher callbacks. Unused.
@@ -902,9 +905,9 @@ def render_markdown_weasyprint(
         url_fetcher=make_url_fetcher(allowed_roots),
     )
     # The PDF/A variants forbid the interpolation flag on image XObjects.
-    # The finisher enforces it after serialization, because document CSS
-    # (an inline !important, for example) can override the stylesheet
-    # rule. A plain PDF 1.7 render keeps the images as WeasyPrint drew
-    # them.
+    # The finisher enforces it on the object tree before the file bytes
+    # are written, because document CSS (an inline !important, for
+    # example) can override the author-origin stylesheet rule. A plain
+    # PDF 1.7 render keeps the images as WeasyPrint drew them.
     finisher = _interpolate_finisher if pdf_variant is not None else None
     return document.write_pdf(pdf_variant=pdf_variant, finisher=finisher)

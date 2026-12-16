@@ -583,11 +583,12 @@ def test_weasyprint_plain_pdf_keeps_default_interpolation(tmp_path: Path) -> Non
 def test_weasyprint_pdfa_inline_css_cannot_reenable_interpolation(tmp_path: Path) -> None:
     """Inline document CSS must not defeat the PDF/A interpolation rule.
 
-    A stylesheet cannot enforce the rule: the document's own CSS wins the
-    author cascade, and WeasyPrint exposes no user-origin stylesheet. The
-    renderer therefore rewrites the flag on every image XObject after
-    serialization, which this test exercises through the same input that
-    the plain-PDF test keeps interpolated.
+    The stylesheet rule rides at author origin, so the document's own CSS
+    wins the cascade over it. The renderer therefore pins the flag on
+    every image XObject in the finisher, which WeasyPrint calls with the
+    finished object tree before it writes the file bytes. This test
+    exercises that through the same input that the plain-PDF test keeps
+    interpolated.
     """
     pytest.importorskip("weasyprint")
 
