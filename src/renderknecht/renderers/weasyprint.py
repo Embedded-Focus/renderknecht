@@ -40,10 +40,16 @@ import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
+from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
 import yaml
+
+if TYPE_CHECKING:
+    # pydyf is a hard dependency of WeasyPrint, so the type is only
+    # available when the optional backend is installed.
+    import pydyf
 
 from ..util.pandoc_wrapper import (
     COVER_LOGO_PLACEHOLDER,
@@ -133,7 +139,11 @@ DEFAULT_PDF_VARIANT = "pdf/a-3b"
 #: auto``. The rule rides with the print stylesheets when a variant is
 #: active, so every raster image of the document renders without
 #: interpolation, Mermaid diagrams included. A plain PDF 1.7 render keeps
-#: the default.
+#: the default. The rule aligns the declared intent; it cannot enforce
+#: conformance, because document CSS wins the author cascade and an inline
+#: ``image-rendering: auto !important`` would override it. The
+#: enforcement is :func:`_interpolate_finisher`, which rewrites the flag
+#: after WeasyPrint wrote every image XObject.
 PDF_A_IMAGE_CSS = (
     "/* PDF/A: an image XObject must carry /Interpolate false"
     " (ISO 19005, 6.2.8). WeasyPrint interpolates under its default"
@@ -143,6 +153,29 @@ PDF_A_IMAGE_CSS = (
     " own image-rendering, and image-rendering does not inherit. */\n"
     "* { image-rendering: crisp-edges !important; }"
 )
+
+
+def _interpolate_finisher(document: object, pdf: "pydyf.PDF") -> None:
+    """Force ``/Interpolate false`` on every image XObject of the PDF.
+
+    PDF/A forbids the flag (ISO 19005, 6.2.8). A stylesheet cannot
+    enforce it: the document's own CSS wins the author cascade, and an
+    inline ``image-rendering: auto !important`` re-enables the flag.
+    WeasyPrint exposes no user-origin stylesheet, so the enforcement runs
+    after serialization. The finisher sees the final object tree, so it
+    covers background images, ordinary images, soft masks, and any
+    future code path that draws a raster.
+
+    :param document: The laid-out document, as WeasyPrint passes it to
+        finisher callbacks. Unused.
+    :param pdf: The PDF object tree, as WeasyPrint passes it to finisher
+        callbacks. Every object whose dictionary names ``/Subtype
+        /Image`` gets its ``/Interpolate`` entry set to ``false``.
+    """
+    for obj in pdf.objects:
+        extra = getattr(obj, "extra", None)
+        if isinstance(extra, dict) and extra.get("Subtype") == "/Image":
+            extra["Interpolate"] = "false"
 
 
 class MissingBackendError(RuntimeError):
@@ -868,4 +901,10 @@ def render_markdown_weasyprint(
         base_url=str(base_dir),
         url_fetcher=make_url_fetcher(allowed_roots),
     )
-    return document.write_pdf(pdf_variant=pdf_variant)
+    # The PDF/A variants forbid the interpolation flag on image XObjects.
+    # The finisher enforces it after serialization, because document CSS
+    # (an inline !important, for example) can override the stylesheet
+    # rule. A plain PDF 1.7 render keeps the images as WeasyPrint drew
+    # them.
+    finisher = _interpolate_finisher if pdf_variant is not None else None
+    return document.write_pdf(pdf_variant=pdf_variant, finisher=finisher)

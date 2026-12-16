@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -568,13 +569,39 @@ def test_weasyprint_plain_pdf_keeps_default_interpolation(tmp_path: Path) -> Non
 
     (tmp_path / "raster.png").write_bytes(tiny_png())
     markdown = (
-        '<div style="background-image: url(raster.png); width: 120px; height: 80px;"></div>\n\n'
+        '<div style="background-image: url(raster.png); width: 120px; height: 80px; '
+        'image-rendering: auto !important;"></div>\n\n'
         "![](raster.png)\n"
     )
     os.environ["PREAMBLE_YAML"] = "/dev/null"
     pdf = weasyprint_backend.render_markdown_weasyprint(markdown, base_dir=tmp_path, pdf_variant=None)
     text = pdf_decompressed_text(pdf)
     assert "/Interpolate true" in text
+    assert "/Interpolate false" not in text
+
+
+def test_weasyprint_pdfa_inline_css_cannot_reenable_interpolation(tmp_path: Path) -> None:
+    """Inline document CSS must not defeat the PDF/A interpolation rule.
+
+    A stylesheet cannot enforce the rule: the document's own CSS wins the
+    author cascade, and WeasyPrint exposes no user-origin stylesheet. The
+    renderer therefore rewrites the flag on every image XObject after
+    serialization, which this test exercises through the same input that
+    the plain-PDF test keeps interpolated.
+    """
+    pytest.importorskip("weasyprint")
+
+    (tmp_path / "raster.png").write_bytes(tiny_png())
+    markdown = (
+        '<div style="background-image: url(raster.png); width: 120px; height: 80px; '
+        'image-rendering: auto !important;"></div>\n\n'
+        "![](raster.png)\n"
+    )
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown, base_dir=tmp_path)
+    text = pdf_decompressed_text(pdf)
+    assert "/Interpolate true" not in text
+    assert "/Interpolate false" in text
 
 
 def test_weasyprint_pdf_variant_rejects_unknown_profile() -> None:
@@ -1088,3 +1115,52 @@ def test_real_mmdc_mixed_document_keeps_pdfa(tmp_path: Path) -> None:
     # The diagram labels still print as text.
     assert _bt_text_blocks(pdf) > 0
     assert 'pdfaid:part="3"' in text
+
+
+# The PDF smoke checks of the image build (docker/pdf_checks.py).
+
+
+def _load_pdf_checks() -> ModuleType:
+    """Load the smoke-check script of the image build as a module."""
+    import importlib.util  # noqa: PLC0415
+
+    spec = importlib.util.spec_from_file_location(
+        "pdf_checks", Path(__file__).resolve().parent.parent / "docker" / "pdf_checks.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_pdf_with_cmap(mapping: dict[str, str]) -> bytes:
+    """Build a minimal PDF whose ToUnicode CMap maps the given codes.
+
+    :param mapping: Source hex code to destination hex string.
+    :returns: PDF bytes that the smoke checks can parse.
+    """
+    entries = "\n".join(f"<{src}> <{dst}>" for src, dst in mapping.items())
+    cmap = f"begincmap\n{len(mapping)} beginbfchar\n{entries}\nendbfchar\nendcmap"
+    body = f"stream\n{cmap}\nendstream".encode()
+    return b"%PDF-1.7\n" + body
+
+
+def test_to_unicode_characters_reads_bfchar_entries() -> None:
+    """The check collects the decoded destinations of every bfchar entry."""
+    checks = _load_pdf_checks()
+    pdf = _fake_pdf_with_cmap({"0039": "0056", "0028": "00450053"})
+    assert checks.to_unicode_characters(pdf) == {"V", "E", "S"}
+
+
+def test_to_unicode_characters_tolerates_malformed_entries() -> None:
+    """A broken destination string cannot fail the check."""
+    checks = _load_pdf_checks()
+    pdf = _fake_pdf_with_cmap({"0039": "0056", "0028": "zznothex"})
+    assert checks.to_unicode_characters(pdf) == {"V"}
+
+
+def test_to_unicode_characters_ignores_non_cmap_streams() -> None:
+    """Content streams without a CMap contribute no characters."""
+    checks = _load_pdf_checks()
+    pdf = b"%PDF-1.7\nstream\nBT /F1 12 Tf (V) Tj ET\nendstream\n"
+    assert checks.to_unicode_characters(pdf) == set()
