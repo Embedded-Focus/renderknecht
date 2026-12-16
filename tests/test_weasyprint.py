@@ -533,6 +533,44 @@ def test_weasyprint_metadata_strips_inline_markup() -> None:
     assert "<em>" not in text
 
 
+def _pdf_meta_template_html(markdown: str) -> str:
+    """Run pandoc with the print template and the metadata filter.
+
+    The helper drives the real filter and template, like a print render
+    does, but stops after pandoc so a test can assert on the metadata
+    tags directly.
+
+    :param markdown: The document source.
+    :returns: The HTML output of pandoc.
+    """
+    args = determine_pandoc_print_arguments({})
+    process = subprocess.run(  # noqa: S603
+        args, input=markdown.encode(), capture_output=True
+    )
+    assert process.returncode == 0, process.stderr.decode()
+    return process.stdout.decode()
+
+
+@pytest.mark.parametrize(
+    ("front_matter", "expected"),
+    [
+        # A scalar keyword is inline content: one keyword, once.
+        ("keywords: machine learning", '<meta name="keywords" content="machine learning" />'),
+        # Each list item is stringified on its own; markup is stripped.
+        (
+            'keywords: ["k *m* l", plain]',
+            '<meta name="keywords" content="k m l, plain" />',
+        ),
+        # A boolean keyword passes through untouched, without a crash.
+        ("keywords: true", '<meta name="keywords" content="true" />'),
+    ],
+)
+def test_pdf_meta_filter_handles_keyword_shapes(front_matter: str, expected: str) -> None:
+    """Scalar, list, and boolean keywords all reach the template sanely."""
+    markdown = f"---\ntitle: T\n{front_matter}\n---\n# One\n"
+    assert expected in _pdf_meta_template_html(markdown)
+
+
 def test_normalize_date_meta_converts_dotted_dates() -> None:
     """The dotted German format normalizes to ISO; everything else passes."""
     assert normalize_date_meta("13.12.2026") == "2026-12-13"
