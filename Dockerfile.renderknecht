@@ -359,10 +359,13 @@ ENV PDF_BACKEND=weasyprint
 
 # One render at build time through the real CLI and the default backend
 # selection. The document covers Unicode, a GraphViz diagram as SVG, a
-# Mermaid diagram as PNG, a relative image, which exercises the base URL
+# Mermaid diagram as vector SVG (HTML labels off, so WeasyPrint draws the
+# labels itself), a relative image, which exercises the base URL
 # and the local fetch policy of the CLI render, and a code sample, whose
 # keyword and string tokens must print in two different colors (the palette
-# of syntax-light.css).
+# of syntax-light.css). The vector-text check proves the Mermaid labels
+# survived into the PDF, and the interpolation check proves the PDF/A-3b
+# default keeps every raster (the relative image) non-interpolated.
 COPY docker/smoke-image.png /tmp/smoke-image.png
 COPY docker/pdf_checks.py /tmp/pdf_checks.py
 RUN printf -- '---\ntitle: Smoke\n---\n\n# One\n\nUnicode: e⁻, H₂O, Über, –.\n\n```python\ndef run(x):\n    return "ok"\n```\n\n```graphviz\ndigraph G { a -> b [label="edge"] }\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n![relative image](smoke-image.png)\n' \
@@ -370,6 +373,8 @@ RUN printf -- '---\ntitle: Smoke\n---\n\n# One\n\nUnicode: e⁻, H₂O, Über, �
     && cd /tmp \
     && renderknecht < /tmp/smoke.md > /tmp/smoke.pdf \
     && python3 /tmp/pdf_checks.py check-color /tmp/smoke.pdf cf222e 0a3069 \
+    && python3 /tmp/pdf_checks.py check-vector-text /tmp/smoke.pdf \
+    && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/smoke.pdf \
     && test "$(stat -c %s /tmp/smoke.pdf)" -gt 10000 \
     && rm -f /tmp/smoke.md /tmp/smoke-image.png /tmp/smoke.pdf
 

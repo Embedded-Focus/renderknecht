@@ -105,10 +105,12 @@ WeasyPrint is the default PDF backend. pandoc writes HTML, and WeasyPrint prints
 it on A4 pages with a dedicated print stylesheet. A PDF from this backend
 has a title block, page numbers, a table of contents with page references,
 PDF bookmarks, links, citations, figures, tables, and code, and states its
-PDF/A-3b conformance. Mermaid
-diagrams render as PNG at print resolution, because WeasyPrint's SVG
-renderer drops the labels that Mermaid writes. GraphViz and PlantUML
-diagrams keep their SVG.
+PDF/A-3b conformance. Mermaid diagrams print as vector graphics: the
+renderer asks the Mermaid CLI for SVG with HTML labels off, so WeasyPrint
+draws the labels itself. A diagram whose SVG still carries an HTML label
+falls back to a PNG at print resolution, because WeasyPrint drops labels
+inside `foreignObject` elements. GraphViz and PlantUML diagrams keep their
+SVG.
 
 The WeasyPrint backend does not render raw TeX, the eisvogel layout options,
 PDF-only image assets, or math. pandoc writes math as MathML, and

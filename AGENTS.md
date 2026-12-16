@@ -236,9 +236,16 @@ install hint when it is absent.
 The print path reuses the HTML export's front-matter preparation
 (`prepare_markdown_html`) and the shared pandoc HTML arguments
 (`_common_html_arguments` in `util/pandoc_wrapper.py`). Diagrams become data
-URLs: GraphViz and PlantUML as SVG, Mermaid as PNG at print resolution
-(`MERMAID_PRINT_SCALE`), because WeasyPrint's SVG renderer drops
-`<foreignObject>` labels. `make_url_fetcher` denies remote fetches and,
+URLs: GraphViz and PlantUML as SVG, Mermaid as vector SVG with
+`htmlLabels: false` (`MERMAID_PRINT_SVG_CONFIG`), so WeasyPrint draws the
+labels itself. When the SVG still carries a `foreignObject` element (a
+diagram type or a document directive asked for HTML labels), the diagram
+falls back to a PNG at print resolution (`MERMAID_PRINT_SCALE`), because
+WeasyPrint's SVG renderer drops `<foreignObject>` labels. Under PDF/A the
+interpolation CSS (`PDF_A_IMAGE_CSS`) pins `/Interpolate false` on every
+element, because an image XObject may not interpolate and
+`image-rendering` does not inherit to background images. `make_url_fetcher`
+denies remote fetches and,
 when `allowed_roots` is set, every local file outside those directories.
 
 The web route selects the backend from `PDF_BACKEND` only (no flag reaches

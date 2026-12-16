@@ -1,5 +1,8 @@
 import base64
+import json
 import os
+import re
+import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -30,18 +33,31 @@ def provide_env() -> Iterator[None]:
     os.environ.update(orig_env)
 
 
-def _fake_mmdc_png(run: MagicMock) -> None:
-    """Act like mmdc and write a PNG to the path after `-o`.
+def _fake_mmdc(run: MagicMock, svg: str = "<svg>\n<text>label</text>\n</svg>") -> None:
+    """Act like mmdc and write the output format to the path after `-o`.
+
+    The fake writes the SVG text for an `.svg` target and a PNG for any
+    other target, like the real mmdc does for the print path's two
+    output formats.
 
     :param run: The patched `subprocess.run`.
+    :param svg: The SVG document the fake writes for `.svg` targets.
     """
 
-    def write_png(command: list[str], **kwargs: object) -> MagicMock:
-        assert command[command.index("-s") + 1] == str(weasyprint_backend.MERMAID_PRINT_SCALE)
-        Path(command[command.index("-o") + 1]).write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    def write_output(command: list[str], **kwargs: object) -> MagicMock:
+        target = Path(command[command.index("-o") + 1])
+        if target.suffix == ".svg":
+            target.write_text(svg)
+        else:
+            assert command[command.index("-s") + 1] == str(weasyprint_backend.MERMAID_PRINT_SCALE)
+            target.write_bytes(tiny_png())
+        # The `-c` config file lives in a temporary directory that `_run_mmdc`
+        # deletes before returning, so the fake snapshots it on the mock.
+        if "-c" in command:
+            run.captured_config = json.loads(Path(command[command.index("-c") + 1]).read_text())
         return MagicMock(returncode=0, stdout=b"", stderr=b"")
 
-    run.side_effect = write_png
+    run.side_effect = write_output
 
 
 pytestmark = pytest.mark.usefixtures("provide_env")
@@ -239,13 +255,14 @@ def test_print_arguments_pass_resource_path_from_work_dir(monkeypatch: pytest.Mo
 # Diagram embedding
 
 
-def test_embed_diagrams_weasyprint_encodes_mermaid_as_png_data_url() -> None:
+def test_embed_diagrams_weasyprint_encodes_mermaid_as_svg_data_url() -> None:
+    """A supported diagram leaves as vector SVG, captions and labels intact."""
     with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
-        _fake_mmdc_png(run)
+        _fake_mmdc(run)
         markdown = weasyprint_backend.embed_diagrams_weasyprint(
             "```mermaid [A flow.| #fig:flow width=100%]\ngraph TD\n  A-->B\n```"
         )
-    assert markdown.startswith("\n![A flow.](data:image/png;base64,")
+    assert markdown.startswith("\n![A flow.](data:image/svg+xml;base64,")
     assert "{ #fig:flow width=100% }" in markdown
 
 
@@ -274,10 +291,61 @@ def test_embed_diagrams_weasyprint_covers_every_registered_fence() -> None:
         assert tool in weasyprint_backend.PRINT_DIAGRAM_RENDERERS
 
 
-def test_render_mermaid_png_uses_mmdc_pdf_path_settings() -> None:
-    """The PNG output keeps the settings of the LaTeX path, except the format."""
+def test_svg_needs_png_fallback_detects_foreign_object() -> None:
+    """The trigger fires on the HTML-label carrier, whatever its case."""
+    assert weasyprint_backend.svg_needs_png_fallback("<svg><foreignObject>x</foreignObject></svg>")
+    assert weasyprint_backend.svg_needs_png_fallback("<svg><FOREIGNOBJECT>x</FOREIGNOBJECT></svg>")
+    assert not weasyprint_backend.svg_needs_png_fallback("<svg><text>x</text></svg>")
+
+
+def test_render_mermaid_print_sends_the_svg_label_config() -> None:
+    """The vector output asks mmdc for SVG with HTML labels off."""
     with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
-        _fake_mmdc_png(run)
+        _fake_mmdc(run)
+        url = weasyprint_backend.render_mermaid_print("graph TD\n  A-->B\n")
+    command = run.call_args[0][0]
+    assert command[command.index("-o") + 1].endswith(".svg")
+    assert run.captured_config["htmlLabels"] is False
+    assert url.startswith("data:image/svg+xml;base64,")
+
+
+def test_render_mermaid_print_branded_uses_the_brand_palette() -> None:
+    """The branded vector output carries the brand palette config."""
+    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+        _fake_mmdc(run)
+        weasyprint_backend.render_mermaid_print("graph TD\n  A-->B\n", brand=True)
+    assert run.captured_config["htmlLabels"] is False
+    assert run.captured_config["themeVariables"]["primaryTextColor"] == "#242424"
+
+
+def test_render_mermaid_print_falls_back_to_png_on_foreign_object() -> None:
+    """An SVG with HTML labels falls back to the print-resolution PNG."""
+    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+        _fake_mmdc(run, svg="<svg><foreignObject><p>label</p></foreignObject></svg>")
+        url = weasyprint_backend.render_mermaid_print("graph TD\n  A-->B\n")
+    assert url.startswith("data:image/png;base64,")
+    # The fallback renders the same diagram a second time, as PNG.
+    targets = [call[0][0][call[0][0].index("-o") + 1] for call in run.call_args_list]
+    assert [Path(target).suffix for target in targets] == [".svg", ".png"]
+
+
+def test_weasyprint_png_fallback_stays_pdfa_compliant(tmp_path: Path) -> None:
+    """The PNG fallback in a PDF/A-3b render carries no interpolation."""
+    pytest.importorskip("weasyprint")
+
+    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+        _fake_mmdc(run, svg="<svg><foreignObject><p>label</p></foreignObject></svg>")
+        os.environ["PREAMBLE_YAML"] = "/dev/null"
+        pdf = weasyprint_backend.render_markdown_weasyprint("```mermaid\ngraph TD\n  A-->B\n```\n")
+    text = pdf_decompressed_text(pdf)
+    assert "/Interpolate true" not in text
+    assert "/Interpolate false" in text
+
+
+def test_render_mermaid_png_uses_mmdc_pdf_path_settings() -> None:
+    """The PNG fallback keeps the settings of the LaTeX path, except the format."""
+    with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
+        _fake_mmdc(run)
         weasyprint_backend.render_mermaid_png("graph TD\n  A-->B\n")
     command = run.call_args[0][0]
     assert command[command.index("-o") + 1].endswith(".png")
@@ -668,7 +736,7 @@ def test_mermaid_args_can_override_the_print_scale() -> None:
     """MERMAID_ARGS rides after the fixed flags, so the last -s value wins."""
     os.environ["MERMAID_ARGS"] = "-s 3"
     with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
-        _fake_mmdc_png(run)
+        _fake_mmdc(run)
         weasyprint_backend.render_mermaid_png("graph TD\n  A-->B\n")
     command = run.call_args[0][0]
     assert command[-2:] == ["-s", "3"]
@@ -797,7 +865,7 @@ def test_cli_render_runs_every_diagram_tool() -> None:
     """Without the web policy, a Mermaid block still renders."""
     markdown = "```mermaid\ngraph TD\n  A-->B\n```"
     with patch("renderknecht.renderers.pandoc.subprocess.run") as run:
-        _fake_mmdc_png(run)
+        _fake_mmdc(run)
         result = weasyprint_backend.embed_diagrams_weasyprint(markdown)
     assert result.startswith("\n!["), "the CLI render embeds the diagram"
     assert "Unsupported diagram" not in result
@@ -920,3 +988,103 @@ def test_pandoc_html_arguments_keep_the_default_raw_behavior() -> None:
     process = subprocess.run(command, input=markdown.encode(), capture_output=True)  # noqa: S603
     assert process.returncode == 0, process.stderr.decode()
     assert "<b>bold</b>" in process.stdout.decode()
+
+
+# Real renders through the pinned Mermaid CLI (skipped without mmdc).
+
+
+def _requires_mmdc() -> None:
+    """Skip the test when the Mermaid CLI is not on PATH."""
+    if shutil.which("mmdc") is None:
+        pytest.skip("mmdc is not on PATH")
+
+
+def _bt_text_blocks(pdf: bytes) -> int:
+    """Count the text-showing blocks of the decompressed content streams.
+
+    :param pdf: The PDF file content.
+    :returns: The number of `BT` operators, one per text run.
+    """
+    import zlib  # noqa: PLC0415
+
+    blocks = 0
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL):
+        try:
+            content = zlib.decompress(match.group(1))
+        except zlib.error:
+            continue
+        blocks += content.count(b"BT")
+    return blocks
+
+
+def test_real_mmdc_flowchart_prints_as_vector(tmp_path: Path) -> None:
+    """A flowchart prints with visible labels and vector geometry."""
+    _requires_mmdc()
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown = "```mermaid\nflowchart LR\n  A[Start] --> B{Check}\n  B -->|yes| C[OK]\n```\n"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
+    text = pdf_decompressed_text(pdf)
+    # The diagram is vector: no raster XObject, no interpolation entry.
+    assert "/Subtype /Image" not in text
+    assert "/Interpolate" not in text
+    # The labels are drawn as text, next to the shapes.
+    assert _bt_text_blocks(pdf) > 0
+    # PDF/A-3b stays intact.
+    assert 'pdfaid:part="3"' in text
+
+
+def test_real_mmdc_sequence_and_unicode_labels_print(tmp_path: Path) -> None:
+    """Sequence diagrams and multiline Unicode labels keep their text."""
+    _requires_mmdc()
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown = (
+        "```mermaid\n"
+        "sequenceDiagram\n"
+        "  participant A as Alice\n"
+        "  participant B as Bob\n"
+        "  A->>B: Hello Bob\n"
+        "  B-->>A: Hi Alice\n"
+        "```\n\n"
+        "```mermaid\n"
+        "flowchart LR\n"
+        "  A[Über Größe] --> B[München &<br/>Umlaute ✓]\n"
+        "```\n"
+    )
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
+    text = pdf_decompressed_text(pdf)
+    assert "/Subtype /Image" not in text
+    # Both diagrams drew text: the sequence arrows' labels and the umlauts.
+    assert _bt_text_blocks(pdf) > 4
+
+
+def test_real_mmdc_branded_print_keeps_the_palette(tmp_path: Path) -> None:
+    """A branded diagram prints in vector with the print palette colors."""
+    _requires_mmdc()
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    markdown = "---\nmermaid-brand: true\n---\n\n```mermaid\nflowchart LR\n  A[Start] --> B[OK]\n```\n"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown)
+    text = pdf_decompressed_text(pdf)
+    assert "/Subtype /Image" not in text
+    # The brand tint #fffaf8 fills the node shapes. WeasyPrint writes an
+    # exact 1.0 component as `1`, not as `1.000000`.
+    from tests.pdf_helpers import pdf_fill_colors  # noqa: PLC0415
+
+    fills = pdf_fill_colors(pdf)
+    assert b"1 0.980392 0.972549 rg" in fills or css_color((255, 250, 248)) in fills
+
+
+def test_real_mmdc_mixed_document_keeps_pdfa(tmp_path: Path) -> None:
+    """Vector diagram and raster image in one PDF/A-3b document."""
+    _requires_mmdc()
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    (tmp_path / "photo.png").write_bytes(tiny_png())
+    markdown = "```mermaid\nflowchart LR\n  A[Start] --> B[OK]\n```\n\n![A raster image](photo.png)\n"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown, base_dir=tmp_path)
+    text = pdf_decompressed_text(pdf)
+    # The raster is embedded once, without interpolation.
+    assert "/Subtype /Image" in text
+    assert "/Interpolate true" not in text
+    assert "/Interpolate false" in text
+    # The diagram labels still print as text.
+    assert _bt_text_blocks(pdf) > 0
+    assert 'pdfaid:part="3"' in text

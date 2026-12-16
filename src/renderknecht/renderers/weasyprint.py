@@ -12,10 +12,13 @@ render starts, so the LaTeX backend and the standalone HTML export work
 without the library and its native packages (Pango and friends).
 
 Assets: the diagrams reach the document as data URLs, every other image as a
-path that the URL fetcher in :func:`make_url_fetcher` resolves. WeasyPrint
-renders SVG with its own engine and drops the text inside
-``<foreignObject>`` elements, so the Mermaid diagrams leave ``mmdc`` as PNG
-at print resolution, while GraphViz and PlantUML keep their SVG.
+path that the URL fetcher in :func:`make_url_fetcher` resolves. Mermaid
+renders as vector SVG with ``htmlLabels: false``, so the labels leave the
+diagram as native SVG text that WeasyPrint draws itself; when the SVG still
+carries a ``<foreignObject>`` element, the diagram falls back to the PNG at
+print resolution (:data:`MERMAID_PRINT_SCALE`), because WeasyPrint's SVG
+renderer drops ``<foreignObject>`` labels. GraphViz and PlantUML keep their
+SVG.
 
 Web policy: :func:`render_markdown_weasyprint` carries the settings for
 renders of untrusted input (the HedgeDoc web route). It maps HedgeDoc upload
@@ -55,10 +58,38 @@ from . import html, pandoc
 #: How many times mmdc scales the Mermaid PNG beyond its nominal pixel size.
 #: The nominal size of a Mermaid diagram is its size on screen at 96 DPI; a
 #: factor of 2 gives roughly 190 DPI on paper, which reads as sharp print
-#: text without growing the PDF files unreasonable. The LaTeX path prints the
-#: same diagrams as vector PDFs; a higher factor would close part of that
-#: gap at the cost of render time and file size.
+#: text without growing the PDF files unreasonable. The PNG only serves as
+#: the fallback for diagrams whose SVG carries HTML labels; supported
+#: diagrams print as vector SVG. The LaTeX path prints the same diagrams as
+#: vector PDFs from Chromium.
 MERMAID_PRINT_SCALE = 2
+
+#: The Mermaid configuration of the vector print output. The top-level
+#: ``htmlLabels`` key switches the labels of every diagram type to native
+#: SVG text; mermaid 12.4 ignores the per-diagram ``flowchart.htmlLabels`
+#: key of the config file. Labels as SVG text are what WeasyPrint can
+#: draw, and the font list matches :data:`renderknecht.renderers.pandoc.
+#: MERMAID_HTML_FONT_FAMILY`, so Chromium measures the label widths with
+#: the same font that WeasyPrint draws them with.
+MERMAID_PRINT_SVG_CONFIG: dict = {
+    "htmlLabels": False,
+    "fontFamily": pandoc.MERMAID_HTML_FONT_FAMILY,
+    "themeVariables": {"fontFamily": pandoc.MERMAID_HTML_FONT_FAMILY},
+}
+
+#: The branded variant of :data:`MERMAID_PRINT_SVG_CONFIG`. It rides on the
+#: brand palette of :data:`renderknecht.renderers.pandoc.MERMAID_BRAND_CONFIG`,
+#: so a diagram matches the print stylesheet's colors. The theme variables
+#: merge on their own level, so the font of the SVG config does not drop
+#: the palette of the brand config.
+MERMAID_PRINT_BRAND_SVG_CONFIG: dict = {
+    **pandoc.MERMAID_BRAND_CONFIG,
+    **MERMAID_PRINT_SVG_CONFIG,
+    "themeVariables": {
+        **pandoc.MERMAID_BRAND_CONFIG["themeVariables"],
+        **MERMAID_PRINT_SVG_CONFIG["themeVariables"],
+    },
+}
 
 #: Front-matter key that switches the Mermaid diagrams of a WeasyPrint
 #: render to the brand palette of the print stylesheet. The key belongs to
@@ -160,6 +191,52 @@ def render_mermaid_png(markup: str, *, brand: bool = False) -> bytes:
     )
 
 
+def svg_needs_png_fallback(svg: str) -> bool:
+    """Report whether a Mermaid SVG carries labels WeasyPrint cannot draw.
+
+    WeasyPrint's SVG renderer skips ``<foreignObject>`` subtrees, and
+    Mermaid writes HTML labels into such elements when a diagram type or a
+    directive in the document's own Mermaid configuration turns HTML
+    labels on. A diagram whose SVG still contains one would print without
+    its labels, so the caller falls back to the PNG. The check is case
+    insensitive, because the element name is XML but the rest of the
+    document is free text.
+
+    :param svg: The SVG document that mmdc produced.
+    :returns: Whether the SVG contains a ``foreignObject`` element.
+    """
+    return bool(re.search(r"foreignobject", svg, re.IGNORECASE))
+
+
+def render_mermaid_print(markup: str, *, brand: bool = False) -> str:
+    """Render a Mermaid block for the print path: vector SVG, PNG as fallback.
+
+    The diagram leaves mmdc as SVG with ``htmlLabels: false``, so its
+    labels are native SVG text and WeasyPrint draws them as vector glyphs
+    into the PDF. When the SVG still carries a ``foreignObject`` element
+    (a diagram type or a directive in the document's own Mermaid
+    configuration asked for HTML labels), the renderer falls back to the
+    print-resolution PNG of :func:`render_mermaid_png`, because WeasyPrint
+    would drop the labels. The PNG fallback stays PDF/A-compatible: it is
+    an ordinary raster image, and the PDF/A render pins the image
+    interpolation off.
+
+    :param markup: Mermaid source code.
+    :param brand: Whether to render with the brand palette of the print
+        stylesheet (the `mermaid-brand` front-matter key).
+    :returns: The diagram as a data URL for a Markdown image reference.
+    :raises FileNotFoundError: if ``mmdc`` is not on PATH.
+    :raises subprocess.CalledProcessError: if mmdc rejects the input, for
+        example on invalid Mermaid syntax.
+    """
+    config = MERMAID_PRINT_BRAND_SVG_CONFIG if brand else MERMAID_PRINT_SVG_CONFIG
+    svg = pandoc._run_mmdc(markup, ".svg", config).decode("utf-8")
+    if not svg_needs_png_fallback(svg):
+        return _data_url("image/svg+xml", svg.encode())
+    logging.info("The Mermaid diagram carries HTML labels; falling back to the print-resolution PNG")
+    return _data_url("image/png", render_mermaid_png(markup, brand=brand))
+
+
 def _data_url(mime_type: str, payload: bytes) -> str:
     """Encode rendered bytes as a data URL of the given MIME type.
 
@@ -181,7 +258,7 @@ def print_diagram_renderers(brand: bool) -> dict[str, Callable[[str], str]]:
     """
     return {
         "graphviz": lambda markup: _data_url("image/svg+xml", pandoc.render_graphviz(markup).encode()),
-        "mermaid": lambda markup: _data_url("image/png", render_mermaid_png(markup, brand=brand)),
+        "mermaid": lambda markup: render_mermaid_print(markup, brand=brand),
         "plantuml": lambda markup: _data_url("image/svg+xml", pandoc.render_plantuml(markup).encode()),
     }
 
