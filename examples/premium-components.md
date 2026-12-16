@@ -264,6 +264,22 @@ Das Diagramm läuft im Hochformat. Auch ohne Bildunterschrift bleibt es auf
 die Breite des Satzspiegels skaliert, sodass der ganze Fluss mit allen
 Beschriftungen sichtbar bleibt.
 
+Abläufe zwischen Beteiligten notiert das Sequenzdiagramm. Es zeigt die
+Freigabe des obigen Flusses als Nachrichtenaustausch über die Zeit:
+
+```mermaid
+sequenceDiagram
+    actor K as Kunde
+    participant A as Angebotsdienst
+    participant F as Freigabe
+    K->>A: Angebot anfordern
+    A-->>K: Angebot mit Kalkulation
+    K->>F: Freigabe beantragen
+    F-->>K: Freigabe erteilt
+    K->>A: Umsetzung beauftragen
+    A-->>K: Auftragsbestätigung
+```
+
 <!-- landscape -->
 
 | Monat | Umsatz Plan | Umsatz Ist | Abweichung | Kommentar |
