@@ -107,8 +107,10 @@ PDF_A_IMAGE_CSS = (
     "/* PDF/A: an image XObject must carry /Interpolate false"
     " (ISO 19005, 6.2.8). WeasyPrint interpolates under its default"
     " image-rendering: auto, so every raster switches to the"
-    " non-interpolated mode. */\n"
-    "img, object { image-rendering: crisp-edges !important; }"
+    " non-interpolated mode. The rule rides on every element, not only"
+    " img and object: an element paints a CSS background image with its"
+    " own image-rendering, and image-rendering does not inherit. */\n"
+    "* { image-rendering: crisp-edges !important; }"
 )
 
 

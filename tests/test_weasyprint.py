@@ -475,14 +475,20 @@ def test_weasyprint_pdfa_raster_images_do_not_interpolate(tmp_path: Path) -> Non
 
     WeasyPrint writes `true` under its default `image-rendering: auto`,
     so the variant render switches every raster to the non-interpolated
-    mode. The fixture is an ordinary PNG, the same form the Mermaid
-    diagrams of the print path arrive in.
+    mode. The fixtures are an ordinary Markdown image and a raw HTML div
+    with the PNG as a CSS background: a background paints with the owning
+    element's image-rendering, which does not inherit, so the rule must
+    ride on every element.
     """
     pytest.importorskip("weasyprint")
 
     (tmp_path / "raster.png").write_bytes(tiny_png())
+    markdown = (
+        '<div style="background-image: url(raster.png); width: 120px; height: 80px;"></div>\n\n'
+        "![](raster.png)\n"
+    )
     os.environ["PREAMBLE_YAML"] = "/dev/null"
-    pdf = weasyprint_backend.render_markdown_weasyprint("![](raster.png)\n", base_dir=tmp_path)
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown, base_dir=tmp_path)
     text = pdf_decompressed_text(pdf)
     assert "/Interpolate true" not in text
     assert "/Interpolate false" in text
@@ -493,10 +499,12 @@ def test_weasyprint_plain_pdf_keeps_default_interpolation(tmp_path: Path) -> Non
     pytest.importorskip("weasyprint")
 
     (tmp_path / "raster.png").write_bytes(tiny_png())
-    os.environ["PREAMBLE_YAML"] = "/dev/null"
-    pdf = weasyprint_backend.render_markdown_weasyprint(
-        "![](raster.png)\n", base_dir=tmp_path, pdf_variant=None
+    markdown = (
+        '<div style="background-image: url(raster.png); width: 120px; height: 80px;"></div>\n\n'
+        "![](raster.png)\n"
     )
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown, base_dir=tmp_path, pdf_variant=None)
     text = pdf_decompressed_text(pdf)
     assert "/Interpolate true" in text
 
