@@ -257,8 +257,10 @@ strict asset policy: uploads root only, no raw document HTML, and no
 
 The `runtime-weasyprint` image target builds without TeX Live and Eisvogel
 and bakes in `PDF_BACKEND=weasyprint`. Its build-time smoke renders cover
-the CLI (Unicode, GraphViz, Mermaid, a relative image) and the worker with
-an upload.
+the CLI (Unicode, GraphViz, Mermaid, a relative image), a Mermaid-only
+document whose labels must stay extractable vector text with no raster
+object, a Mermaid document whose HTML-label directive forces the PNG
+fallback, and the worker with an upload.
 
 Both images install Raleway, the body font that `print.css` names first in
 its font stack. The font files are pinned by commit in the `google/fonts`

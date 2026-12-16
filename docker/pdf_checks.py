@@ -13,7 +13,17 @@ the PDF itself, not only at its header or size:
   and that two token classes get different colors.
 - `check-vector-text` asserts that the content streams draw text. This
   proves that a vector diagram's labels survived into the PDF; a diagram
-  that lost its labels still produces a valid PDF of the same size.
+  that lost its labels still produces a valid PDF of the same size. Run
+  it on a Mermaid-only document, so the text can only come from the
+  diagram.
+- `check-diagram-text` asserts that every character of the given word
+  appears in a ToUnicode CMap of the PDF, so the label text is not only
+  drawn but also extractable. The CMaps map each glyph on its own, in
+  glyph order rather than text order, so the check compares character
+  sets, not substrings.
+- `check-no-image` asserts that the PDF embeds no raster image XObject.
+  On a Mermaid-only document this proves the vector SVG path served the
+  diagram instead of the PNG fallback.
 - `check-no-interpolate` asserts that no image XObject carries
   `/Interpolate true`, which PDF/A forbids (ISO 19005, 6.2.8).
 
@@ -22,6 +32,8 @@ Usage:
     python3 pdf_checks.py check-image FILE
     python3 pdf_checks.py check-color FILE RRGGBB [RRGGBB...]
     python3 pdf_checks.py check-vector-text FILE
+    python3 pdf_checks.py check-diagram-text FILE TEXT
+    python3 pdf_checks.py check-no-image FILE
     python3 pdf_checks.py check-no-interpolate FILE
 """
 
@@ -43,6 +55,58 @@ def streams(pdf: bytes) -> bytes:
         except zlib.error:
             continue
     return b"\n".join(chunks)
+
+
+def to_unicode_characters(pdf: bytes) -> set[str]:
+    """Return the characters that the PDF's ToUnicode CMaps map glyphs to.
+
+    A ToUnicode CMap maps each glyph of an embedded font to its Unicode
+    string, one ``bfchar`` or ``bfrange`` entry per run of codes. The
+    entries appear in glyph order, which is not the reading order of the
+    text, so a caller compares character sets and not substrings.
+
+    :param pdf: The PDF file content.
+    :returns: Every character that at least one CMap maps to.
+    """
+    characters: set[str] = set()
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL):
+        try:
+            content = zlib.decompress(match.group(1))
+        except zlib.error:
+            # An uncompressed stream carries the bytes as they are.
+            content = match.group(1)
+        cmap = content.decode("latin1")
+        # bfchar: one source code and one UTF-16BE destination string.
+        for block in re.findall(r"beginbfchar(.*?)endbfchar", cmap, re.DOTALL):
+            for destination in re.findall(r"<[0-9A-Fa-f]+>\s*<([0-9A-Fa-f]+)>", block):
+                characters.update(_decode_utf16be(destination))
+        # bfrange: a code range and either one destination code that the
+        # range counts up from, or a list of destination strings.
+        for block in re.findall(r"beginbfrange(.*?)endbfrange", cmap, re.DOTALL):
+            for _low, _high, tail in re.findall(
+                r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]+>|\[.*?\])",
+                block,
+                re.DOTALL,
+            ):
+                if tail.startswith("["):
+                    for destination in re.findall(r"<([0-9A-Fa-f]+)>", tail):
+                        characters.update(_decode_utf16be(destination))
+                else:
+                    characters.update(_decode_utf16be(tail[1:-1]))
+    return characters
+
+
+def _decode_utf16be(hex_digits: str) -> set[str]:
+    """Decode one UTF-16BE hex string, e.g. ``0053004D``, into characters.
+
+    :param hex_digits: Hex digits, even length.
+    :returns: The decoded characters. A malformed string decodes to an
+        empty set, so one broken entry cannot fail the check.
+    """
+    try:
+        return set(bytes.fromhex(hex_digits).decode("utf-16-be"))
+    except (ValueError, UnicodeDecodeError):
+        return set()
 
 
 def fill_colors(pdf: bytes) -> set[bytes]:
@@ -81,6 +145,8 @@ def main() -> int:
         "check-image",
         "check-color",
         "check-vector-text",
+        "check-diagram-text",
+        "check-no-image",
         "check-no-interpolate",
     ):
         print(__doc__, file=sys.stderr)
@@ -98,6 +164,22 @@ def main() -> int:
     if sys.argv[1] == "check-vector-text":
         if b"BT" not in streams(pdf):
             print(f"{sys.argv[2]} draws no text", file=sys.stderr)
+            return 1
+        return 0
+    if sys.argv[1] == "check-diagram-text":
+        if len(sys.argv) != 4:
+            print(__doc__, file=sys.stderr)
+            return 1
+        characters = to_unicode_characters(pdf)
+        missing = sorted(set(sys.argv[3]) - characters)
+        if missing:
+            quoted = ", ".join(repr(character) for character in missing)
+            print(f"{sys.argv[2]} maps no glyph to: {quoted}", file=sys.stderr)
+            return 1
+        return 0
+    if sys.argv[1] == "check-no-image":
+        if b"/Subtype /Image" in pdf:
+            print(f"{sys.argv[2]} embeds a raster image", file=sys.stderr)
             return 1
         return 0
     if sys.argv[1] == "check-no-interpolate":

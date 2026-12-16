@@ -378,6 +378,34 @@ RUN printf -- '---\ntitle: Smoke\n---\n\n# One\n\nUnicode: e⁻, H₂O, Über, �
     && test "$(stat -c %s /tmp/smoke.pdf)" -gt 10000 \
     && rm -f /tmp/smoke.md /tmp/smoke-image.png /tmp/smoke.pdf
 
+# One Mermaid-only render at build time, so the only text in the PDF can
+# come from the diagram. The checks prove the vector SVG path: the labels
+# are drawn as text and extractable through the ToUnicode CMaps, and no
+# raster image object appears (the PNG fallback did not kick in).
+RUN printf '```mermaid\nflowchart LR\n  A[VECTORSMOKE] --> B[CHECKPOINT]\n```\n' \
+        > /tmp/mermaid-smoke.md \
+    && cd /tmp \
+    && renderknecht < /tmp/mermaid-smoke.md > /tmp/mermaid-smoke.pdf \
+    && python3 /tmp/pdf_checks.py check-vector-text /tmp/mermaid-smoke.pdf \
+    && python3 /tmp/pdf_checks.py check-diagram-text /tmp/mermaid-smoke.pdf VECTORSMOKE \
+    && python3 /tmp/pdf_checks.py check-diagram-text /tmp/mermaid-smoke.pdf CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-no-image /tmp/mermaid-smoke.pdf \
+    && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/mermaid-smoke.pdf \
+    && rm -f /tmp/mermaid-smoke.md /tmp/mermaid-smoke.pdf
+
+# One Mermaid render whose document directive turns the HTML labels on,
+# which WeasyPrint cannot draw. The renderer must fall back to the
+# print-resolution PNG: the check proves a raster image is embedded and
+# stays PDF/A-compliant (no interpolation). The diagram of this render is
+# raster, so no label text check applies.
+RUN printf '```mermaid\n%%%%{init: {"htmlLabels": true}}%%%%\nflowchart LR\n  A[Start] --> B[OK]\n```\n' \
+        > /tmp/mermaid-fallback.md \
+    && cd /tmp \
+    && renderknecht < /tmp/mermaid-fallback.md > /tmp/mermaid-fallback.pdf \
+    && python3 /tmp/pdf_checks.py check-image /tmp/mermaid-fallback.pdf \
+    && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/mermaid-fallback.pdf \
+    && rm -f /tmp/mermaid-fallback.md /tmp/mermaid-fallback.pdf
+
 # The HedgeDoc route through the isolated worker, with the default worker
 # settings. The pad names an upload through the URL form HedgeDoc emits
 # (not the mount path), and it carries a Mermaid block, which the web route
@@ -579,6 +607,35 @@ RUN printf '# WeasyPrint smoke\n\nUnicode: H₂O.\n' \
     | renderknecht --pdf-backend weasyprint > /tmp/smoke-weasyprint.pdf \
     && grep -q '^%PDF-' /tmp/smoke-weasyprint.pdf \
     && rm -f /tmp/smoke-weasyprint.pdf
+
+# One Mermaid-only render at build time, so the only text in the PDF can
+# come from the diagram. The checks prove the vector SVG path: the labels
+# are drawn as text and extractable through the ToUnicode CMaps, and no
+# raster image object appears (the PNG fallback did not kick in).
+COPY docker/pdf_checks.py /tmp/pdf_checks.py
+RUN printf '```mermaid\nflowchart LR\n  A[VECTORSMOKE] --> B[CHECKPOINT]\n```\n' \
+        > /tmp/mermaid-smoke.md \
+    && cd /tmp \
+    && renderknecht < /tmp/mermaid-smoke.md > /tmp/mermaid-smoke.pdf \
+    && python3 /tmp/pdf_checks.py check-vector-text /tmp/mermaid-smoke.pdf \
+    && python3 /tmp/pdf_checks.py check-diagram-text /tmp/mermaid-smoke.pdf VECTORSMOKE \
+    && python3 /tmp/pdf_checks.py check-diagram-text /tmp/mermaid-smoke.pdf CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-no-image /tmp/mermaid-smoke.pdf \
+    && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/mermaid-smoke.pdf \
+    && rm -f /tmp/mermaid-smoke.md /tmp/mermaid-smoke.pdf
+
+# One Mermaid render whose document directive turns the HTML labels on,
+# which WeasyPrint cannot draw. The renderer must fall back to the
+# print-resolution PNG: the check proves a raster image is embedded and
+# stays PDF/A-compliant (no interpolation). The PDF of this render is
+# raster-only for the diagram, so no label text check applies.
+RUN printf '```mermaid\n%%%%{init: {"htmlLabels": true}}%%%%\nflowchart LR\n  A[Start] --> B[OK]\n```\n' \
+        > /tmp/mermaid-fallback.md \
+    && cd /tmp \
+    && renderknecht < /tmp/mermaid-fallback.md > /tmp/mermaid-fallback.pdf \
+    && python3 /tmp/pdf_checks.py check-image /tmp/mermaid-fallback.pdf \
+    && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/mermaid-fallback.pdf \
+    && rm -f /tmp/mermaid-fallback.md /tmp/mermaid-fallback.pdf /tmp/pdf_checks.py
 
 # One HTML render at build time through the same code path that a real document
 # uses. The test reads the HTML template and the vendored github-markdown-css
