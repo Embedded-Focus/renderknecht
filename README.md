@@ -112,6 +112,10 @@ falls back to a PNG at print resolution, because WeasyPrint drops labels
 inside `foreignObject` elements. GraphViz and PlantUML diagrams keep their
 SVG.
 
+With `crossref` in `pandoc-options`, references such as `@fig:example` link
+to the figure labeled `{#fig:example}` in the PDF. Other references resolved
+by pandoc-crossref, such as table references, also become links.
+
 The WeasyPrint backend does not render raw TeX, the eisvogel layout options,
 PDF-only image assets, or math. pandoc writes math as MathML, and
 WeasyPrint does not lay MathML out. Render such documents with the LaTeX

@@ -493,6 +493,9 @@ def determine_pandoc_print_arguments(
         operating system. A web pad cannot choose the logos.
     """
     pandoc_args = _common_html_arguments(metadata, raw_html=raw_html, document_metadata=metadata_file is None)
+    if "crossref" in (metadata or {}).get("pandoc-options", []):
+        # WeasyPrint turns the filter's HTML fragment links into internal PDF links.
+        pandoc_args += ["--metadata", "linkReferences=true", "--metadata", "nameInLink=true"]
     # The variable lands in the body class `paragraph-align-<value>`, so the
     # builder must pass one of the two class names that print.css knows; a
     # raw front-matter value would become an arbitrary class name. Justified

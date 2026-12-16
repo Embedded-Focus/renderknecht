@@ -5,12 +5,14 @@ import re
 import shutil
 import subprocess
 from collections.abc import Iterator
+from io import BytesIO
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pypdf import PdfReader
 
 from renderknecht.cli import InvalidBackendError, resolve_pdf_backend
 from renderknecht.cli import main as cli_main
@@ -482,6 +484,27 @@ def test_render_markdown_weasyprint_renders_pdf_through_the_print_template(tmp_p
         pdf = weasyprint_backend.render_markdown_weasyprint("---\ntitle: T\n---\n# One\n")
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 1000
+
+
+@pytest.mark.skipif(shutil.which("pandoc-crossref") is None, reason="pandoc-crossref is required")
+def test_weasyprint_figure_reference_links_to_the_figure(tmp_path: Path) -> None:
+    os.environ["PREAMBLE_YAML"] = "/dev/null"
+    (tmp_path / "figure.png").write_bytes(tiny_png())
+    markdown = (
+        "---\npandoc-options: [crossref]\n---\n\n"
+        "See @fig:sample.\n\n"
+        "![Sample figure](figure.png){#fig:sample}\n"
+    )
+
+    pdf = weasyprint_backend.render_markdown_weasyprint(markdown, base_dir=tmp_path)
+    reader = PdfReader(BytesIO(pdf))
+
+    assert "fig:sample" in reader.named_destinations
+    assert any(
+        annotation.get_object().get("/Dest") == "fig:sample"
+        for page in reader.pages
+        for annotation in page.get("/Annots", [])
+    )
 
 
 def test_weasyprint_pdf_carries_document_metadata() -> None:
