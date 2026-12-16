@@ -1134,116 +1134,62 @@ def _load_pdf_checks() -> ModuleType:
     return module
 
 
-def _fake_pdf(
-    cmap_entries: dict[str, str],
-    content: str,
-    *,
-    form_content: str | None = None,
-) -> bytes:
-    """Build a minimal PDF with one font, one page, and one form XObject.
+def _render_label_pdf(*paragraphs: str) -> bytes:
+    """Render a small PDF whose body is one block element per argument.
 
-    The PDF mirrors the forms WeasyPrint writes: a Type0 font with a
-    two-byte codespace and a bfchar CMap, a page whose resources name the
-    font, and an optional form XObject that the page draws with `Do`.
+    WeasyPrint writes the same PDF structure family as the smoke renders
+    (object streams, form XObjects), so the fixtures exercise the text
+    extractor against the shapes it meets in the build.
 
-    :param cmap_entries: Glyph code (hex) to Unicode string (hex, UTF-16BE).
-    :param content: The page content stream source.
-    :param form_content: The form XObject's content stream source, or None
-        to leave the form out.
-    :returns: PDF bytes that the smoke checks can parse.
+    :param paragraphs: One visible text run per block element.
+    :returns: The PDF bytes.
     """
-    entries = "\n".join(f"<{src}> <{dst}>" for src, dst in cmap_entries.items())
-    cmap = f"begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n{len(cmap_entries)} beginbfchar\n{entries}\nendbfchar\nendcmap"
-    # Object numbers: 1 font, 2 CMap, 3 form (when present), then page and
-    # content follow.
-    form_number = 3 if form_content is not None else 0
-    page_number = 4 if form_content is not None else 3
-    content_number = page_number + 1
-    parts = [
-        b"%PDF-1.7",
-        b"1 0 obj\n<< /Type /Font /ToUnicode 2 0 R >>\nendobj",
-        b"2 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj" % (len(cmap), cmap.encode()),
-    ]
-    if form_content is not None:
-        parts.append(
-            b"3 0 obj\n<< /Type /XObject /Subtype /Form /Resources"
-            b" << /Font << /F1 1 0 R >> >> /Length %d >>\nstream\n%s\nendstream\nendobj"
-            % (len(form_content), form_content.encode())
-        )
-        drawn = b" /F2 Do"
-    else:
-        drawn = b""
-    xobject_section = b"/XObject << /F2 %d 0 R >> " % form_number if form_content is not None else b""
-    parts.append(
-        b"%d 0 obj\n<< /Type /Page /Resources << /Font << /F1 1 0 R >> %s>>"
-        b" /Contents %d 0 R >>\nendobj" % (page_number, xobject_section, content_number)
-    )
-    full_content = content.encode() + drawn
-    parts.append(
-        b"%d 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj"
-        % (content_number, len(full_content), full_content)
-    )
-    return b"\n".join(parts) + b"\n"
+    pytest.importorskip("weasyprint")
+    import weasyprint  # noqa: PLC0415
+
+    body = "".join(f"<div>{word}</div>" for word in paragraphs)
+    return weasyprint.HTML(string=f"<html><body>{body}</body></html>").write_pdf()
 
 
-def test_extract_text_reads_labels_in_drawn_order() -> None:
-    """The extractor returns the shown text, in the shown order."""
+def test_extract_text_splits_text_runs_onto_lines() -> None:
+    """Each block element comes out as its own line, in drawing order."""
     checks = _load_pdf_checks()
-    pdf = _fake_pdf(
-        {"0039": "0056", "0028": "0045", "0026": "0043"},
-        "BT /F1 12 Tf [<0039><0028>] TJ <0026> Tj ET\n",
-    )
-    assert checks.extract_text(pdf) == "VEC"
+    pdf = _render_label_pdf("VECTORSMOKE", "CHECKPOINT")
+    assert checks.extract_text(pdf).splitlines()[:2] == ["VECTORSMOKE", "CHECKPOINT"]
 
 
-def test_extract_text_follows_form_xobjects() -> None:
-    """Text inside a form XObject comes out where the page draws it."""
+def test_labels_on_successive_lines_requires_consecutive_order() -> None:
+    """Split, swapped, reordered, and missing labels all fail the check."""
     checks = _load_pdf_checks()
-    pdf = _fake_pdf(
-        {"0039": "0056"},
-        "BT /F1 12 Tf <0039> Tj ET ",
-        form_content="BT /F1 12 Tf <0039> Tj ET\n",
-    )
-    assert checks.extract_text(pdf) == "VV"
+    successive = checks.labels_on_successive_lines
+    assert successive("VECTORSMOKE\nCHECKPOINT\n1 / 1", ["VECTORSMOKE", "CHECKPOINT"])
+    # Swapped order, split labels, and a wrong second label all fail.
+    assert not successive("CHECKPOINT\nVECTORSMOKE\n", ["VECTORSMOKE", "CHECKPOINT"])
+    assert not successive("VECTOR\nSMOKE\nCHECK\nPOINT\n", ["VECTORSMOKE", "CHECKPOINT"])
+    assert not successive("VECTORSMOKE\nOTHER\nCHECKPOINT\n", ["VECTORSMOKE", "CHECKPOINT"])
+    # A single label must be a whole line.
+    assert successive("CHECKPOINT\n", ["CHECKPOINT"])
+    assert not successive("CHECKPOINTX\n", ["CHECKPOINT"])
 
 
-def test_extract_text_tracks_the_active_font() -> None:
-    """Two fonts may map one code differently; the extractor keeps them apart.
+def test_extract_text_distinguishes_split_and_swapped_diagrams() -> None:
+    """The label check tells the four diagram shapes apart.
 
-    The page names a second font of its own in its resources, so the two
-    glyph codes decode through two CMaps.
+    The fixtures mirror the review findings: a diagram with the two
+    complete labels, one with four half labels, one with the complete
+    labels swapped, and one with the reversed strings.
     """
     checks = _load_pdf_checks()
-    cmap = (
-        "begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n"
-        "1 beginbfchar\n<0039> <0056>\nendbfchar\nendcmap"
-    )
-    # A second font whose code 0x39 maps to Z instead of V.
-    cmap_z = (
-        "begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n"
-        "1 beginbfchar\n<0039> <005a>\nendbfchar\nendcmap"
-    )
-    content = b"BT /F1 12 Tf <0039> Tj /F2 12 Tf <0039> Tj ET"
-    pdf = b"\n".join(
-        [
-            b"%PDF-1.7",
-            b"1 0 obj\n<< /Type /Font /ToUnicode 2 0 R >>\nendobj",
-            b"2 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj" % (len(cmap), cmap.encode()),
-            b"3 0 obj\n<< /Type /Font /ToUnicode 4 0 R >>\nendobj",
-            b"4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj" % (len(cmap_z), cmap_z.encode()),
-            b"5 0 obj\n<< /Type /Page /Resources << /Font << /F1 1 0 R /F2 3 0 R >> >>"
-            b" /Contents 6 0 R >>\nendobj",
-            b"6 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj" % (len(content), content),
-        ]
-    )
-    assert checks.extract_text(pdf) == "VZ"
-
-
-def test_extract_text_tolerates_malformed_cmap_entries() -> None:
-    """A broken CMap destination contributes nothing and keeps the order."""
-    checks = _load_pdf_checks()
-    pdf = _fake_pdf(
-        {"0039": "0056", "0028": "zznothex"},
-        "BT /F1 12 Tf [<0028><0039>] TJ ET\n",
-    )
-    assert checks.extract_text(pdf) == "V"
+    normal = _render_label_pdf("VECTORSMOKE", "CHECKPOINT")
+    swapped = _render_label_pdf("CHECKPOINT", "VECTORSMOKE")
+    split = _render_label_pdf("VECTOR", "SMOKE", "CHECK", "POINT")
+    reversed_labels = _render_label_pdf("EKOMSROTCEV", "TNIOPKCEHC")
+    labels = ["VECTORSMOKE", "CHECKPOINT"]
+    assert checks.labels_on_successive_lines(checks.extract_text(normal), labels)
+    assert not checks.labels_on_successive_lines(checks.extract_text(swapped), labels)
+    assert not checks.labels_on_successive_lines(checks.extract_text(split), labels)
+    assert not checks.labels_on_successive_lines(checks.extract_text(reversed_labels), labels)
+    # The reversed strings are absent from the normal diagram, and the
+    # expected labels are absent from the reversed one.
+    assert "EKOMSROTCEV" not in checks.extract_text(normal)
+    assert "VECTORSMOKE" not in checks.extract_text(reversed_labels)

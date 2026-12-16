@@ -51,6 +51,9 @@ latex = [
 weasyprint = [
     "weasyprint>=70.0",
 ]
+pdf-checks = [
+    "pypdf>=7.4.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/renderknecht"]
@@ -132,6 +135,7 @@ quote-style = "double"
 [dependency-groups]
 dev = [
     "pre-commit>=4.5.1",
+    "pypdf>=7.4.0",
     "pytest>=9.0.3",
     "ruff>=0.15.1",
     "ty>=0.0.17",

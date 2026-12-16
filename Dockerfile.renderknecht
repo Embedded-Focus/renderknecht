@@ -239,7 +239,9 @@ RUN uv sync --locked --no-dev --no-cache --extra latex --extra weasyprint
 # out of every image that builds from this stage.
 FROM builder-common AS builder-weasyprint
 
-RUN uv sync --locked --no-dev --no-cache --extra weasyprint
+# The pdf-checks extra carries pypdf for the PDF smoke checks of the
+# runtime stage; nothing else in the image uses it.
+RUN uv sync --locked --no-dev --no-cache --extra weasyprint --extra pdf-checks
 
 # The slim image carries the WeasyPrint PDF backend and no TeX. It renders
 # the same Markdown through pandoc, but prints with WeasyPrint and the
@@ -387,9 +389,8 @@ RUN printf '```mermaid\nflowchart LR\n  A[VECTORSMOKE] --> B[CHECKPOINT]\n```\n'
     && cd /tmp \
     && renderknecht < /tmp/mermaid-smoke.md > /tmp/mermaid-smoke.pdf \
     && python3 /tmp/pdf_checks.py check-vector-text /tmp/mermaid-smoke.pdf \
-    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf VECTORSMOKE \
-    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf CHECKPOINT \
-    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-smoke.pdf EKOMSROTCEV \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf VECTORSMOKE CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-smoke.pdf EKOMSROTCEV TNIOPKCEHC \
     && python3 /tmp/pdf_checks.py check-no-image /tmp/mermaid-smoke.pdf \
     && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/mermaid-smoke.pdf \
     && rm -f /tmp/mermaid-smoke.md /tmp/mermaid-smoke.pdf
@@ -401,10 +402,8 @@ RUN printf '```mermaid\nflowchart LR\n  A[EKOMSROTCEV] --> B[TNIOPKCEHC]\n```\n'
         > /tmp/mermaid-reversed.md \
     && cd /tmp \
     && renderknecht < /tmp/mermaid-reversed.md > /tmp/mermaid-reversed.pdf \
-    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf EKOMSROTCEV \
-    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf TNIOPKCEHC \
-    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf VECTORSMOKE \
-    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf EKOMSROTCEV TNIOPKCEHC \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf VECTORSMOKE CHECKPOINT \
     && rm -f /tmp/mermaid-reversed.md /tmp/mermaid-reversed.pdf
 
 # One Mermaid render whose document directive turns the HTML labels on,
@@ -632,9 +631,8 @@ RUN printf '```mermaid\nflowchart LR\n  A[VECTORSMOKE] --> B[CHECKPOINT]\n```\n'
     && cd /tmp \
     && renderknecht < /tmp/mermaid-smoke.md > /tmp/mermaid-smoke.pdf \
     && python3 /tmp/pdf_checks.py check-vector-text /tmp/mermaid-smoke.pdf \
-    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf VECTORSMOKE \
-    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf CHECKPOINT \
-    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-smoke.pdf EKOMSROTCEV \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-smoke.pdf VECTORSMOKE CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-smoke.pdf EKOMSROTCEV TNIOPKCEHC \
     && python3 /tmp/pdf_checks.py check-no-image /tmp/mermaid-smoke.pdf \
     && python3 /tmp/pdf_checks.py check-no-interpolate /tmp/mermaid-smoke.pdf \
     && rm -f /tmp/mermaid-smoke.md /tmp/mermaid-smoke.pdf
@@ -646,10 +644,8 @@ RUN printf '```mermaid\nflowchart LR\n  A[EKOMSROTCEV] --> B[TNIOPKCEHC]\n```\n'
         > /tmp/mermaid-reversed.md \
     && cd /tmp \
     && renderknecht < /tmp/mermaid-reversed.md > /tmp/mermaid-reversed.pdf \
-    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf EKOMSROTCEV \
-    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf TNIOPKCEHC \
-    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf VECTORSMOKE \
-    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf CHECKPOINT \
+    && python3 /tmp/pdf_checks.py check-text /tmp/mermaid-reversed.pdf EKOMSROTCEV TNIOPKCEHC \
+    && python3 /tmp/pdf_checks.py check-not-text /tmp/mermaid-reversed.pdf VECTORSMOKE CHECKPOINT \
     && rm -f /tmp/mermaid-reversed.md /tmp/mermaid-reversed.pdf
 
 # One Mermaid render whose document directive turns the HTML labels on,
