@@ -8,10 +8,12 @@ it from Pandoc's parsed blocks, so a fence quoted inside a code example
 never prints a cover and the bracketed div form counts like the plain
 form. The bundled preamble's `titlepage: true` counts as unset on the
 print path, so existing renders keep their page count, while the LaTeX
-path keeps it as its cover default. The cover colors, the cover logo, and
-the `weasyprint-brand` body palette are operator settings: they come from
-the custom preamble alone, so a document or a web pad can request or
-suppress a cover but cannot rebrand it, and the print template's own
+path keeps it as its cover default. The cover colors and the cover logo
+are operator settings with a local exception: a local document can set
+its own cover formatting, and a local document may also carry the
+`weasyprint-brand` body palette (a valid document key wins, per key).
+A web pad can request or suppress a cover but cannot rebrand the render,
+and the print template's own
 variable names leave the CLI metadata before pandoc sees them. The PDF
 checks reuse the content-stream helpers of
 :mod:`tests.test_premium_print_features`, so no extra PDF library joins
@@ -24,6 +26,8 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -114,14 +118,18 @@ def _print_args(markdown: str) -> list[str]:
     The brand palette rides along like :func:`renderknecht.renderers.
     weasyprint.render_markdown_weasyprint` passes it, so a custom preamble
     with a `weasyprint-brand` mapping recolors the render here too. The
-    leading front matter rides along as well, like the CLI route passes it.
+    leading front matter rides along as well, like the CLI route passes it:
+    a valid document brand key wins over the preamble's.
     """
     _, metadata = html.prepare_markdown_html(markdown)
     cover = weasyprint_backend.resolve_cover_settings(
         metadata, weasyprint_backend.document_front_matter(markdown)
     )
     preamble, preamble_path = pandoc.load_preamble_source()
-    brand = weasyprint_backend.resolve_brand_palette(preamble) if preamble_path is not None else {}
+    brand = weasyprint_backend.resolve_brand_palette(
+        preamble if preamble_path is not None else {},
+        weasyprint_backend.document_front_matter(markdown),
+    )
     return determine_pandoc_print_arguments(metadata, cover=cover, brand_palette=brand)
 
 
@@ -512,7 +520,13 @@ class CoverLogoTest:
 
 
 class BrandPaletteTest:
-    """The operator-only `weasyprint-brand` mapping for the body colors."""
+    """The `weasyprint-brand` mapping for the body colors.
+
+    The mapping is an operator setting in the custom preamble. A CLI
+    render may also set it in the document's leading front matter, where a
+    valid document key wins over the preamble's, per key. The web render
+    passes no document, so a pad cannot rebrand the body.
+    """
 
     _PREAMBLE = 'weasyprint-brand:\n  accent: "0055ff"\n  link: "0077aa"\n  tint: "eef7ff"\n'
     _MARKDOWN = (
@@ -567,12 +581,116 @@ class BrandPaletteTest:
         assert _has_fill(fills, (0xFF, 0x6F, 0x64))
         assert _has_fill(fills, (0xFF, 0xFA, 0xF8))
 
-    def test_document_brand_mapping_does_not_override_the_operator(self, tmp_path: Path) -> None:
-        """The palette travels as template variables from the preamble alone."""
+    def test_document_brand_mapping_overrides_the_operator(self, tmp_path: Path) -> None:
+        """A valid document key wins over the preamble's, like the cover colors."""
         _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n')
         markdown = '---\ntitle: T\nweasyprint-brand:\n  accent: "000000"\n---\n\n# Körper\n'
         args = _print_args(markdown)
+        assert _variables(args)["brand-accent"] == "#000000"
+
+    def test_document_brand_mapping_falls_back_per_key(self, tmp_path: Path) -> None:
+        """A document key the document leaves out keeps the preamble's color."""
+        _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n  link: "0077aa"\n')
+        markdown = '---\ntitle: T\nweasyprint-brand:\n  accent: "000000"\n---\n\n# Körper\n'
+        args = _print_args(markdown)
+        variables = _variables(args)
+        assert variables["brand-accent"] == "#000000"
+        assert variables["brand-link"] == "#0077aa"
+
+    def test_document_brand_mapping_ignores_invalid_keys(self, tmp_path: Path) -> None:
+        """An invalid document key falls back to the preamble's color."""
+        _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n')
+        markdown = "---\ntitle: T\nweasyprint-brand:\n  accent: schwarz\n---\n\n# Körper\n"
+        args = _print_args(markdown)
         assert _variables(args)["brand-accent"] == "#0055ff"
+
+    def test_document_brand_mapping_works_without_a_custom_preamble(self) -> None:
+        """A self-contained CLI render brands the body without an operator preamble."""
+        assert weasyprint_backend.resolve_brand_palette({}, {"weasyprint-brand": {"accent": "000000"}}) == {
+            "accent": "#000000"
+        }
+        # The web render passes no document, so a pad keeps the shipped look.
+        assert weasyprint_backend.resolve_brand_palette({}) == {}
+
+
+# Branding through the renderer
+
+
+def _record_pandoc_command(markdown: str, *, web: bool = False) -> list[str]:
+    """Render with :func:`render_markdown_weasyprint` and a fake pandoc.
+
+    The fake records the command line the renderer builds and returns a
+    minimal HTML document; the fake WeasyPrint library turns it into stub
+    PDF bytes. The fetcher builder is patched as well, because it imports
+    the real library to subclass its fetcher class. No `importorskip`
+    guards this helper on purpose: the stubs replace the library, so the
+    test also runs where WeasyPrint (or its system libraries) is missing.
+
+    :param markdown: The document to render.
+    :param web: Render with the web policy (`raw_html`, the metadata key
+        allowlist and the web diagram tools) like the worker does.
+    :returns: The single pandoc command line the renderer built.
+    """
+    commands: list[list[str]] = []
+
+    class FakePandoc:
+        returncode = 0
+
+        def __init__(self, command: list[str], **process_kwargs: object) -> None:
+            commands.append(list(command))
+
+        def communicate(self, input: bytes) -> tuple[bytes, bytes]:  # noqa: A002
+            return b"<html><head><title>T</title></head><body><p>Text</p></body></html>", b""
+
+    class FakeDocument:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def write_pdf(self, *args: object, **kwargs: object) -> bytes:
+            return b"%PDF-1.7\n"
+
+    def fake_fetcher(allowed_roots: object) -> object:
+        return lambda url, headers=None: None
+
+    stub = SimpleNamespace(HTML=FakeDocument)
+    with (
+        patch("renderknecht.renderers.pandoc.subprocess.Popen", FakePandoc),
+        patch.object(weasyprint_backend, "_load_weasyprint", return_value=stub),
+        patch.object(weasyprint_backend, "make_url_fetcher", fake_fetcher),
+    ):
+        if web:
+            weasyprint_backend.render_markdown_weasyprint(
+                markdown,
+                raw_html=False,
+                metadata_keys=weasyprint_backend.WEB_METADATA_KEYS,
+                allowed_tools=weasyprint_backend.WEB_DIAGRAM_TOOLS,
+            )
+        else:
+            weasyprint_backend.render_markdown_weasyprint(markdown)
+    assert len(commands) == 1, "the render must start pandoc exactly once"
+    return commands[0]
+
+
+def test_render_cli_uses_the_document_brand_and_web_keeps_the_operator(tmp_path: Path) -> None:
+    """The renderer resolves the brand palette itself, for both modes.
+
+    The BrandPaletteTest tests call a helper that repeats the palette
+    setup, so dropping the document front matter from the production call
+    would leave them green while silently disabling the CLI document
+    branding. This test goes through the real renderer and reads the
+    pandoc command for the same Markdown in both modes: the CLI path
+    carries the document accent, and the web policy keeps the operator's.
+    """
+    _write_preamble(tmp_path, 'weasyprint-brand:\n  accent: "0055ff"\n')
+    markdown = '---\ntitle: Markenprobe\nweasyprint-brand:\n  accent: "000000"\n---\n\n# Körper\n'
+
+    cli_command = _record_pandoc_command(markdown)
+    assert _variables(cli_command)["brand-accent"] == "#000000", "the CLI render must use the document accent"
+
+    web_command = _record_pandoc_command(markdown, web=True)
+    assert _variables(web_command)["brand-accent"] == "#0055ff", (
+        "the web policy must keep the operator accent"
+    )
 
 
 # The print template's own variable names against the CLI metadata

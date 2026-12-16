@@ -644,8 +644,8 @@ def resolve_cover_settings(
     )
 
 
-def resolve_brand_palette(preamble: dict) -> dict[str, str]:
-    """Read the operator's body brand colors from a custom preamble.
+def resolve_brand_palette(preamble: dict, document: dict | None = None) -> dict[str, str]:
+    """Read the body brand colors of one print render.
 
     The `weasyprint-brand` mapping carries the three body colors: `accent`
     for the accent marks (heading rules, quote bars, KPI edges), `link` for
@@ -654,19 +654,28 @@ def resolve_brand_palette(preamble: dict) -> dict[str, str]:
     cover colors; an omitted or invalid key is left out, and the caller
     keeps the shipped color for it.
 
+    The mapping is an operator setting in the custom preamble. A CLI render
+    may also set it in the document's leading front matter: like the keys
+    of :data:`DOCUMENT_COVER_KEYS`, a valid document key wins over the
+    preamble's, per key. The web render passes no document, so a pad keeps
+    the operator branding.
+
     :param preamble: The operator's custom preamble. The caller must not
         pass the bundled preamble: its defaults belong to the shipped look,
         and the bundled file carries no `weasyprint-brand` mapping.
+    :param document: The leading front matter of the document, or None
+        when the route does not accept document branding (the web route).
     :returns: Map with the valid keys of the mapping, each normalized to
-        `#rrggbb`. Empty when the preamble sets no valid color.
+        `#rrggbb`. Empty when no source sets a valid color.
     """
-    brand = preamble.get(BRAND_KEY)
-    if not isinstance(brand, dict):
-        return {}
     palette: dict[str, str] = {}
-    for key in ("accent", "link", "tint"):
-        if color := pandoc.normalize_hex_color(brand.get(key)):
-            palette[key] = color
+    for source in (preamble, document or {}):
+        brand = source.get(BRAND_KEY)
+        if not isinstance(brand, dict):
+            continue
+        for key in ("accent", "link", "tint"):
+            if color := pandoc.normalize_hex_color(brand.get(key)):
+                palette[key] = color
     return palette
 
 
@@ -844,9 +853,12 @@ def render_markdown_weasyprint(
         markdown = markdown[match.end() :]
         metadata_file = _approved_metadata_file(metadata, metadata_dir)
     cover = resolve_cover_settings(metadata, document_front, base_dir=base_dir)
-    # The body brand colors are an operator setting: a custom preamble only,
-    # so the bundled preamble contributes nothing.
-    brand_palette = resolve_brand_palette(preamble) if preamble_path is not None else {}
+    # The body brand colors come from the operator's custom preamble and,
+    # on the CLI path, from the document's leading front matter (a valid
+    # document key wins, like the cover colors of DOCUMENT_COVER_KEYS). The
+    # bundled preamble contributes nothing, and the web render passes no
+    # document, so a pad keeps the operator branding.
+    brand_palette = resolve_brand_palette(preamble if preamble_path is not None else {}, document_front)
     markdown = embed_diagrams_weasyprint(
         markdown, allowed_tools=allowed_tools, brand=bool(metadata.get(MERMAID_BRAND_KEY))
     )

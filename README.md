@@ -301,9 +301,9 @@ table rows. Mermaid diagram colors and code colors stay outside this
 mapping.
 
 The branding keys are operator settings, with one exception: a local
-document can set its own cover formatting (see the next section). A
-document or a web pad cannot set a body brand color, and a web pad
-cannot select a logo or pass CSS to the template.
+document can set its own cover formatting and its own `weasyprint-brand`
+body palette (see the next section). A web pad cannot set a body brand
+color, and a web pad cannot select a logo or pass CSS to the template.
 
 ### Cover settings in a local document
 
@@ -320,6 +320,10 @@ titlepage-rule-color: "00b4d8"
 titlepage-text-color: "ffffff"
 titlepage-logo: honeytreelabs_WIP.pdf
 footer-logo: true
+weasyprint-brand:
+  accent: "00b4d8"
+  link: "0077aa"
+  tint: "eef7ff"
 ---
 ```
 
@@ -335,6 +339,12 @@ renderknecht-wrapper < report.md > report.pdf
 Each key is resolved on its own. A usable document value wins over the
 operator's custom preamble. A missing or invalid document value falls
 back to the operator's setting, and then to the shipped color.
+
+`weasyprint-brand` follows the same rule, per key: a local document can
+recolor its own body (accent marks, links, tinted backgrounds) in the
+front matter, which makes a document self-contained when no operator
+preamble exists. Each key a document leaves out falls back to the
+operator's palette, and then to the shipped color.
 
 `titlepage-logo` accepts an SVG file directly, or a PDF file. For a PDF
 file, the print path uses the sibling SVG with the same base name
